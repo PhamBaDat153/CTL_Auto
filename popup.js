@@ -64,17 +64,64 @@ function renderProfiles() {
     $('#delete-profile').disabled = profiles.length < 2;
 }
 
-function renderTabs() {
-    const mode = cfg().mode;
-    $$('.tabs button').forEach(b => b.setAttribute('aria-selected', String(b.dataset.mode === mode)));
-    $('#pane-macro').hidden = mode !== 'macro';
-    $('#pane-fishing').hidden = mode !== 'fishing';
+// ==============================
+// MENU ↔ TỪNG TÍNH NĂNG
+// ==============================
+
+const VIEWS = {
+    fishing: { title: '🎣 Câu cá tự động', sub: 'Tự thả · giật · kéo cá' },
+    macro: { title: '⌨ Chuỗi thao tác', sub: 'Nhấn phím / click theo hẹn giờ' }
+};
+
+let view = 'home'; // 'home' | 'macro' | 'fishing'
+let runStatus = 'ready';
+
+function renderView() {
+    const home = view === 'home';
+    $('#view-home').hidden = !home;
+    $('#view-feature').hidden = home;
+    $('#back').hidden = home;
+    $('#view-title').textContent = home ? 'Cổ Tiên Lộ Auto' : VIEWS[view].title;
+    $('#view-sub').textContent = home ? '` : chạy/dừng · Esc: dừng' : VIEWS[view].sub;
+    $('#profile-bar').hidden = view !== 'macro';
+    $('#pane-macro').hidden = view !== 'macro';
+    $('#pane-fishing').hidden = view !== 'fishing';
+    if (home) renderHome();
 }
+
+function renderHome() {
+    const c = cfg();
+    const f = c.fishing;
+    const running = runStatus === 'running';
+    const baits = f.fishLoop === 'infinite' ? 'Vô hạn' : `${f.baits} lượt`;
+    $('#home-fishing-sub').textContent = running && c.mode === 'fishing'
+        ? 'Đang chạy…' : `${baits} · nghỉ ${f.restWait || 0} giây`;
+    $('#home-macro-sub').textContent = running && c.mode === 'macro'
+        ? 'Đang chạy…' : `${active().name} · ${c.actions.length} thao tác`;
+    $$('.feature').forEach(b => b.classList.toggle('running', running && c.mode === b.dataset.open));
+    $('#home-stop').hidden = !running;
+}
+
+function openView(mode) {
+    view = mode;
+    showMessage('');
+    if (mode !== 'home') {
+        cfg().mode = mode; // phím ` trên trang chạy tính năng mở gần nhất
+        if (mode === 'fishing') cfg().fishing.fishMode = 'auto';
+        persist();
+    }
+    renderView();
+    $('#view-feature main').scrollTop = 0;
+}
+
+$$('[data-open]').forEach(b => b.onclick = () => openView(b.dataset.open));
+$('#back').onclick = () => openView('home');
+$('#home-stop').onclick = () => stop();
 
 function renderAll() {
     showMessage('');
     renderProfiles();
-    renderTabs();
+    renderView();
     renderActions();
     renderLoop();
     renderFishing();
@@ -301,219 +348,33 @@ $('#loop-count').oninput = e => {
 // FISHING
 // ==============================
 
-function coordText(x, y) {
-    return (!x && !y) ? 'Chưa chọn' : `X ${x}, Y ${y}`;
-}
-
-function showRegion(el, r) {
-    el.textContent = r?.w ? `X ${r.x}, Y ${r.y} · ${r.w}×${r.h}` : 'Chưa chọn vùng';
-    el.classList.toggle('unset', !r?.w);
-}
-
-function showTpl(box, t) {
-    if (t?.thumb) {
-        box.innerHTML = '';
-        const img = document.createElement('img');
-        img.src = t.thumb;
-        img.alt = 'Ảnh mẫu';
-        box.append(img);
-    } else {
-        box.textContent = 'Chưa có ảnh mẫu';
-    }
-}
-
-// ----- Danh sách điều kiện: nhả dây (bước 3) và thả lại (bước 2) -----
-
-const COND_LISTS = {
-    reelConds: { box: '#reel-conds', min: 1, text: 'Nhả dây', what: 'điều kiện nhả dây', step: 3, hint: 'cần <b>nhả</b>', release: true },
-    recastConds: { box: '#recast-conds', min: 0, text: '', what: 'điều kiện thả lại', step: 2, hint: 'gặp vấn đề' }
-};
-
-const newCond = key => ({ method: 'text', region: null, text: COND_LISTS[key].text, template: null, threshold: 90 });
-
-function renderCondList(key) {
-    const L = COND_LISTS[key];
-    const f = cfg().fishing;
-    if (!Array.isArray(f[key])) f[key] = L.min ? [newCond(key)] : [];
-    const list = f[key];
-    const box = $(L.box);
-    box.dataset.list = key;
-    box.innerHTML = list.map((c, i) => `
-        <div class="cond" data-ci="${i}">
-            <div class="cond-head">
-                <span class="num">${i + 1}</span>
-                <select data-cf="method">
-                    <option value="text">Chữ HTML trong vùng</option>
-                    <option value="image">Hình khớp ảnh mẫu</option>
-                </select>
-                <button class="cond-del" data-cact="del" title="Xóa điều kiện">✕</button>
-            </div>
-            <div class="row">
-                <div class="pick-box">
-                    <span class="coord"></span>
-                    <button class="pick" data-cact="region">⬚ Chọn vùng</button>
-                </div>
-            </div>
-            ${c.method !== 'image' ? `
-            <div class="row">
-                <label>Chữ cần xuất hiện <input data-cf="text" value="${esc(c.text)}" placeholder="${esc(L.text || 'vd. Cá bỏ đi')}"></label>
-            </div>` : `
-            <div class="tpl-pair">
-                <div class="tpl-col">
-                    <span class="tiny">Lúc ${L.hint}</span>
-                    <div class="tpl-img" data-tpl="template"></div>
-                    <button data-cact="capture" data-tpl="template">📷 Chụp</button>
-                </div>
-                <div class="tpl-col">
-                    <span class="tiny">Lúc bình thường <i>(nên có)</i></span>
-                    <div class="tpl-img" data-tpl="templateNeg"></div>
-                    <span class="tpl-btns">
-                        <button data-cact="capture" data-tpl="templateNeg">📷 Chụp</button>
-                        ${c.templateNeg ? '<button data-cact="clear-neg" title="Xóa ảnh bình thường">✕</button>' : ''}
-                    </span>
-                </div>
-            </div>
-            <div class="row">
-                ${c.templateNeg
-                    ? '<span class="tiny">Có ảnh bình thường: khớp khi vùng giống ảnh bên trái hơn ảnh bên phải, không dùng ngưỡng.</span>'
-                    : `<label>Giống tối thiểu (%) <input data-cf="threshold" type="number" min="30" max="100" value="${esc(c.threshold ?? 90)}"></label>`}
-            </div>
-            <span class="tiny">Chụp: bấm 📷 rồi bấm <b>Alt+S</b> trên trang đúng lúc đó.</span>`}
-            ${L.release ? `
-            <div class="row">
-                <label>Nhả trong (giây) <input data-cf="releaseFor" type="number" min="0" step="0.1" value="${esc(c.releaseFor ?? 0)}" title="0 = chỉ nhả khi còn khớp"></label>
-                <span class="tiny" style="flex:2">Khớp thì nhả đủ số giây này rồi mới giữ lại (0 = nhả tới khi hết khớp).</span>
-            </div>` : ''}
-        </div>`).join('');
-
-    box.querySelectorAll('.cond').forEach(el => {
-        const c = list[+el.dataset.ci];
-        el.querySelector('[data-cf=method]').value = c.method === 'image' ? 'image' : 'text';
-        showRegion(el.querySelector('.coord'), c.region);
-        el.querySelectorAll('.tpl-img[data-tpl]').forEach(box => showTpl(box, c[box.dataset.tpl]));
-        el.querySelector('[data-cact=del]').disabled = list.length <= L.min;
-    });
-}
-
-function renderConds() {
-    Object.keys(COND_LISTS).forEach(renderCondList);
-    $('#recast-empty').hidden = cfg().fishing.recastConds.length > 0;
-}
-
-function bindCondList(key) {
-    const L = COND_LISTS[key];
-    const box = $(L.box);
-
-    box.addEventListener('input', e => {
-        const k = e.target.dataset.cf;
-        if (!k) return;
-        const i = +e.target.closest('.cond').dataset.ci;
-        const c = cfg().fishing[key][i];
-        c[k] = e.target.type === 'number' ? (+e.target.value || 0) : e.target.value;
-        if (k === 'method') {
-            if (c.method === 'image' && !(c.threshold > 0)) c.threshold = 90;
-            renderCondList(key);
-        }
-        persist();
-    });
-
-    box.addEventListener('click', async e => {
-        const b = e.target.closest('[data-cact]');
-        if (!b || b.disabled) return;
-        const i = +b.closest('.cond').dataset.ci;
-        const list = cfg().fishing[key];
-        const label = `${L.what} ${i + 1}`;
-
-        if (b.dataset.cact === 'del') {
-            list.splice(i, 1);
-            renderConds();
-            persist();
-        } else if (b.dataset.cact === 'region') {
-            pageCommand({ command: 'pick-region', path: [key, i, 'region'] }, 'Không chọn được vùng trên trang này.');
-        } else if (b.dataset.cact === 'clear-neg') {
-            delete list[i].templateNeg;
-            renderCondList(key);
-            persist();
-        } else if (b.dataset.cact === 'capture') {
-            if (!list[i].region?.w) return showMessage(`Chọn vùng cho ${label} trước khi chụp mẫu.`);
-            const which = b.dataset.tpl === 'templateNeg' ? 'templateNeg' : 'template';
-            const moment = which === 'templateNeg' ? 'lúc bình thường' : `lúc ${L.hint.replace(/<[^>]+>/g, '')}`;
-            await chrome.storage.local.set({
-                captureTarget: { region: [key, i, 'region'], template: [key, i, which], label: `${label} (${moment})` }
-            });
-            pageCommand({ command: 'arm-capture', target: 'cond', label: `${label} — ${moment}` }, 'Không mở được trang để chụp.');
-        }
-    });
-}
-
-bindCondList('reelConds');
-bindCondList('recastConds');
-
-$('#add-cond').onclick = () => {
-    cfg().fishing.reelConds.push(newCond('reelConds'));
-    renderCondList('reelConds');
-    persist();
-};
-
-$('#add-recast').onclick = () => {
-    cfg().fishing.recastConds.push(newCond('recastConds'));
-    renderConds();
-    persist();
-};
-
-function condError(c, i, key = 'reelConds') {
-    const L = COND_LISTS[key];
-    const where = `${L.what} ${i + 1} (bước ${L.step})`;
-    if (!c.region?.w) return `Chưa chọn vùng cho ${where}.`;
-    if (c.method === 'image' && !c.template) return `Chưa chụp ảnh mẫu cho ${where}.`;
-    if (c.method === 'text' && !c.text?.trim()) return `Chưa nhập chữ cho ${where}.`;
-    return '';
-}
-
+// Câu cá chạy tự động hoàn toàn: chỉ còn số lần thả và thời gian nghỉ
 function renderFishing() {
     const f = cfg().fishing;
-
     $$('[data-f]').forEach(el => { el.value = f[el.dataset.f] ?? ''; });
-
-    // Ẩn/hiện trường theo lựa chọn
-    $$('#pane-fishing [data-show]').forEach(el => {
-        const [k, v] = el.dataset.show.split('=');
-        el.classList.toggle('hidden', !v.split('|').includes(f[k]));
-    });
-
-    showRegion($('#region-text'), f.watchRegion);
-    showTpl($('#tpl-img'), f.template);
-    renderConds();
-
-    for (const field of ['hook', 'reel']) {
-        const el = $(`#${field}-coord`);
-        const x = f[`${field}X`], y = f[`${field}Y`];
-        el.textContent = coordText(x, y);
-        el.classList.toggle('unset', !x && !y);
-    }
-
-    // Ước tính thời gian
-    const timed = f.hookMode === 'timed';
-    const fixed = (+f.castWait || 0) + (+f.reelDuration || 0) + (+f.restWait || 0);
-    const per = fixed + (timed ? (+f.hookDuration || 0) : 0);
-    const baits = +f.baits || 0;
-    const total = baits ? `${baits} lần${timed ? ` ≈ ${Math.ceil(per * baits / 60)} phút` : ''}` : 'chạy tới khi dừng';
-    $('#fish-estimate').textContent = timed
-        ? `≈ ${per.toFixed(1)} giây mỗi lần thả · ${total}`
-        : `${per.toFixed(1)} giây + thời gian chờ cá (tối đa ${f.watchTimeout || 0} giây) mỗi lần · ${total}`;
+    const infinite = f.fishLoop === 'infinite';
+    $$('#fish-loop button').forEach(b => b.classList.toggle('on', b.dataset.v === f.fishLoop));
+    $('#fish-count-wrap').hidden = infinite;
+    $('#fish-loop-hint').textContent = infinite
+        ? 'Câu liên tục tới khi bấm Dừng / Esc, hoặc hết mồi thì tự dừng.'
+        : `Dừng sau ${f.baits} lượt (hết mồi sớm hơn thì tự dừng).`;
 }
+
+$('#fish-loop').onclick = e => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    cfg().fishing.fishLoop = b.dataset.v;
+    renderFishing();
+    persist();
+};
 
 $('#pane-fishing').addEventListener('input', e => {
     const k = e.target.dataset.f;
     if (!k) return;
-    cfg().fishing[k] = e.target.type === 'number' ? (+e.target.value || 0) : e.target.value;
+    const min = k === 'baits' ? 1 : 0;
+    cfg().fishing[k] = Math.max(min, +e.target.value || 0);
+    if (k === 'baits') $('#fish-loop-hint').textContent = `Dừng sau ${cfg().fishing.baits} lượt (hết mồi sớm hơn thì tự dừng).`;
     persist();
-    if (e.target.tagName === 'SELECT' || e.target.type === 'number') renderFishing();
-});
-
-$('#pane-fishing').addEventListener('click', e => {
-    const b = e.target.closest('[data-pick-fishing]');
-    if (b) startPick({ kind: 'fishing', field: b.dataset.pickFishing });
 });
 
 
@@ -527,17 +388,6 @@ function renderCommon() {
 
 $$('[data-c]').forEach(el => el.oninput = () => {
     cfg()[el.dataset.c] = Math.max(0, +el.value || 0);
-    persist();
-});
-
-
-// ==============================
-// TABS
-// ==============================
-
-$$('.tabs button').forEach(b => b.onclick = () => {
-    cfg().mode = b.dataset.mode;
-    renderTabs();
     persist();
 });
 
@@ -613,9 +463,11 @@ $('#delete-profile').onclick = () => {
 const STATUS_TEXT = { running: 'Đang chạy', stopped: 'Đã dừng', ready: 'Sẵn sàng' };
 
 function showStatus(s) {
+    runStatus = STATUS_TEXT[s] ? s : 'ready';
     const el = $('#status');
-    el.textContent = STATUS_TEXT[s] || STATUS_TEXT.ready;
-    el.className = `status ${STATUS_TEXT[s] ? s : 'ready'}`;
+    el.textContent = STATUS_TEXT[runStatus];
+    el.className = `status ${runStatus}`;
+    if (view === 'home' && profiles.length) renderHome();
 }
 
 function showMessage(text) {
@@ -651,31 +503,7 @@ async function sendToTab(message) {
 
 function validate() {
     const c = cfg();
-    if (c.mode === 'fishing') {
-        const f = c.fishing;
-        if (f.fishMode !== 'manual') return ''; // tự động: không cần cấu hình gì
-        if (f.hookMode !== 'timed' && !f.watchRegion?.w) return 'Chưa chọn vùng theo dõi (bước 2).';
-        if (f.hookMode === 'text' && !f.watchText?.trim()) return 'Chưa nhập chữ cần khớp (bước 2).';
-        if (f.hookMode === 'image' && !f.template) return 'Chưa chụp ảnh mẫu (bước 2).';
-        if (f.hookMode !== 'timed') {
-            for (let i = 0; i < f.recastConds.length; i++) {
-                const err = condError(f.recastConds[i], i, 'recastConds');
-                if (err) return err;
-            }
-        }
-        if (f.hookInput === 'mouse' && !f.hookX && !f.hookY) return 'Chưa chọn vị trí nút Giật (bước 2).';
-        if (f.hookInput === 'key' && !f.hookKey?.trim()) return 'Chưa nhập phím Giật (bước 2).';
-        if (f.reelInput === 'mouse' && !f.reelX && !f.reelY) return 'Chưa chọn vị trí kéo cá (bước 3).';
-        if (f.reelStyle === 'watch') {
-            if (!f.reelConds?.length) return 'Chưa có điều kiện nhả dây (bước 3).';
-            for (let i = 0; i < f.reelConds.length; i++) {
-                const err = condError(f.reelConds[i], i);
-                if (err) return err;
-            }
-        }
-        if (f.hookMode === 'timed' && !(+f.hookDuration > 0)) return 'Thời gian giật phải lớn hơn 0.';
-        return '';
-    }
+    if (c.mode === 'fishing') return ''; // câu cá tự động: không cần cấu hình gì
     if (!c.actions.length) return 'Chưa có thao tác nào.';
     const bad = c.actions.findIndex(a => a.type === 'mouse' && !a.x && !a.y);
     if (bad >= 0) return `Thao tác ${bad + 1} chưa chọn tọa độ.`;
@@ -683,6 +511,7 @@ function validate() {
 }
 
 async function start() {
+    if (view !== 'home') cfg().mode = view; // chạy đúng tính năng đang mở (kể cả sau khi đổi cấu hình)
     const err = validate();
     showMessage(err);
     if (err) return;
@@ -711,65 +540,6 @@ async function startPick(target) {
     }
 }
 
-// Gửi lệnh tới trang rồi đóng popup để thao tác trên trang
-async function pageCommand(message, failText) {
-    await persistNow();
-    await chrome.storage.local.set({ pickingProfileId: activeProfileId });
-    try {
-        await sendToTab(message);
-        window.close();
-    } catch {
-        showMessage(failText);
-    }
-}
-
-$('#pick-hook-region').onclick = () =>
-    pageCommand({ command: 'pick-region', path: ['watchRegion'] }, 'Không chọn được vùng trên trang này.');
-
-$$('[data-capture]').forEach(b => b.onclick = async () => {
-    // Nút 📷 của bước Giật (nút của điều kiện nhả dây xử lý ở renderConds)
-    if (!cfg().fishing.watchRegion?.w) return showMessage('Chọn vùng Giật trước khi chụp mẫu.');
-    await chrome.storage.local.set({ captureTarget: { region: ['watchRegion'], template: ['template'], label: 'Giật' } });
-    pageCommand({ command: 'arm-capture', target: 'hook' }, 'Không mở được trang để chụp.');
-});
-
-$$('[data-test]').forEach(b => b.onclick = () => {
-    const f = cfg().fishing;
-    if (b.dataset.test === 'hook') {
-        if (!f.watchRegion?.w) return showMessage('Chọn vùng Giật trước.');
-        if (f.hookMode === 'image' && !f.template) return showMessage('Chụp ảnh mẫu Giật trước.');
-        for (let i = 0; i < f.recastConds.length; i++) {
-            const err = condError(f.recastConds[i], i, 'recastConds');
-            if (err) return showMessage(err);
-        }
-    } else {
-        for (let i = 0; i < f.reelConds.length; i++) {
-            const err = condError(f.reelConds[i], i);
-            if (err) return showMessage(err);
-        }
-    }
-    pageCommand({ command: 'test-watch', target: b.dataset.test }, 'Không chạy thử được trên trang này.');
-});
-
-// Popup mở lại khi đang ở trang: cập nhật vùng/ảnh mẫu vừa lưu từ trang
-chrome.storage.onChanged.addListener((changes, area) => {
-    if (area !== 'local' || !changes.profiles || !profiles.length) return;
-    const fresh = changes.profiles.newValue?.find(p => p.id === activeProfileId);
-    if (!fresh) return;
-    const f = fresh.config.fishing || {};
-    const mine = cfg().fishing;
-    Object.assign(mine, {
-        watchRegion: f.watchRegion, template: f.template,
-        hookX: f.hookX, hookY: f.hookY, reelX: f.reelX, reelY: f.reelY
-    });
-    for (const key of ['reelConds', 'recastConds']) {
-        (f[key] || []).forEach((c, i) => {
-            if (mine[key]?.[i]) Object.assign(mine[key][i], { region: c.region, template: c.template, templateNeg: c.templateNeg });
-        });
-    }
-    renderFishing();
-});
-
 $('#start').onclick = start;
 $('#stop').onclick = stop;
 
@@ -793,12 +563,6 @@ chrome.storage.local.get(['config', 'profiles', 'activeProfileId', 'runStatus'],
     } else {
         profiles = [{ id: crypto.randomUUID(), name: 'Cấu hình 1', config: normalize(r.config || structuredClone(DEFAULT_CONFIG)) }];
         activeProfileId = profiles[0].id;
-        // Cấu hình mẫu cho câu cá
-        profiles.push({
-            id: crypto.randomUUID(),
-            name: 'Câu cá',
-            config: normalize({ ...structuredClone(DEFAULT_CONFIG), mode: 'fishing', actions: [] })
-        });
     }
 
     // Chuyển đổi thao tác chuột cũ (không có mode) sang 'click'

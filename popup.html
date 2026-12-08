@@ -8,272 +8,142 @@
 
 <body>
 <header class="top">
+    <button class="back" id="back" title="Về menu" hidden>‹</button>
     <img src="logo.png" alt="" class="logo">
     <div class="title">
-        <h1>Cổ Tiên Lộ Auto</h1>
-        <span class="sub">` : chạy/dừng · Esc: dừng</span>
+        <h1 id="view-title">Cổ Tiên Lộ Auto</h1>
+        <span class="sub" id="view-sub">` : chạy/dừng · Esc: dừng</span>
     </div>
     <span id="status" class="status ready">Sẵn sàng</span>
 </header>
 
-<section class="profile-bar">
-    <select id="profile-select" title="Cấu hình đang dùng"></select>
-    <button class="icon" id="rename-profile" title="Đổi tên">✎</button>
-    <button class="icon" id="new-profile" title="Tạo cấu hình mới">＋</button>
-    <button class="icon" id="dup-profile" title="Nhân bản cấu hình">⧉</button>
-    <button class="icon danger" id="delete-profile" title="Xóa cấu hình">🗑</button>
-</section>
+<!-- ========== MENU CHỌN TÍNH NĂNG ========== -->
+<main id="view-home" class="home">
+    <div class="home-label">Chọn tính năng</div>
 
-<nav class="tabs" role="tablist">
-    <button role="tab" data-mode="macro">Chuỗi thao tác</button>
-    <button role="tab" data-mode="fishing">🎣 Câu cá</button>
-</nav>
+    <button class="feature" data-open="fishing">
+        <span class="f-icon">🎣</span>
+        <span class="f-text">
+            <b>Câu cá tự động</b>
+            <span class="f-sub" id="home-fishing-sub">Tự thả, giật, kéo cá · không cần cấu hình</span>
+        </span>
+        <span class="f-go">›</span>
+    </button>
 
-<main>
-    <!-- ========== CHUỖI THAO TÁC ========== -->
-    <section id="pane-macro" class="pane">
-        <div class="list-head">
-            <span id="action-count">0 thao tác</span>
-            <button class="link" id="toggle-all">Thu gọn tất cả</button>
-        </div>
+    <button class="feature" data-open="macro">
+        <span class="f-icon">⌨</span>
+        <span class="f-text">
+            <b>Chuỗi thao tác</b>
+            <span class="f-sub" id="home-macro-sub">Nhấn phím / click chuột theo hẹn giờ</span>
+        </span>
+        <span class="f-go">›</span>
+    </button>
 
-        <div id="actions"></div>
+    <button id="home-stop" class="stop wide-stop" hidden>■ Dừng tính năng đang chạy</button>
 
-        <div id="empty" class="empty" hidden>
-            Chưa có thao tác nào. Thêm phím, click chuột hoặc khoảng chờ bên dưới.
-        </div>
-
-        <div class="add-row">
-            <button data-add="key">＋ Phím</button>
-            <button data-add="mouse">＋ Chuột</button>
-            <button data-add="wait">＋ Chờ</button>
-        </div>
-
-        <div class="group">
-            <div class="group-title">Lặp lại</div>
-            <div class="seg" id="loop-mode">
-                <button data-v="once">1 lần</button>
-                <button data-v="count">Số lần</button>
-                <button data-v="infinite">Vô hạn</button>
-            </div>
-            <label class="inline" id="count-wrap">
-                Số lần
-                <input id="loop-count" type="number" min="1" value="10">
-            </label>
-        </div>
-    </section>
-
-    <!-- ========== CÂU CÁ ========== -->
-    <section id="pane-fishing" class="pane" hidden>
-        <div class="row">
-            <label>Chế độ
-                <select data-f="fishMode">
-                    <option value="auto">Tự động hoàn toàn (không cần cấu hình)</option>
-                    <option value="manual">Tùy chỉnh (chọn vùng / ảnh mẫu)</option>
-                </select>
-            </label>
-        </div>
-
-        <div data-show="fishMode=auto">
-            <p class="note">
-                Đứng sát mép nước (hiện chữ «F · Câu cá»), có mồi, rồi bấm <b>Bắt đầu</b> hoặc phím <b>`</b> trên trang.
-                Tool tự thả câu, chờ phao chìm hẳn mới giật, tự kéo cá (nhả dây khi lực căng cao hoặc cá vùng,
-                kéo cần A/D ngược hướng cá lao) và lặp lại. Giữ tab game hiển thị trên màn hình khi chạy.
-            </p>
-            <div class="row">
-                <label>Số lần thả (0 = tới khi hết mồi) <input data-f="baits" type="number" min="0"></label>
-                <label>Nghỉ giữa các lần (giây) <input data-f="restWait" type="number" min="0" step="0.5"></label>
-            </div>
-        </div>
-
-        <div data-show="fishMode=manual">
-        <p class="note">
-            Đứng sát mép nước (hiện chữ «F · Câu cá») trước khi chạy.
-            Phím tắt trên trang: <b>`</b> chạy/dừng · <b>Esc</b> dừng · <b>Alt+S</b> chụp ảnh mẫu (cho nút 📷 vừa bấm).
-        </p>
-
-        <div class="step">
-            <div class="step-title"><span class="num">1</span>Thả câu</div>
-            <div class="row">
-                <label>Phím thả câu <input data-f="castKey" maxlength="20"></label>
-                <label>Chờ sau khi thả (giây) <input data-f="castWait" type="number" min="0" step="0.1"></label>
-            </div>
-        </div>
-
-        <div class="step">
-            <div class="step-title"><span class="num">2</span>Giật cần</div>
-            <div class="row">
-                <label>Giật khi
-                    <select data-f="hookMode">
-                        <option value="text">Chữ HTML trong vùng khớp</option>
-                        <option value="image">Hình trong vùng khớp ảnh mẫu</option>
-                        <option value="timed">Hẹn giờ (nhấn liên tục)</option>
-                    </select>
-                </label>
-            </div>
-
-            <div data-show="hookMode=text|image">
-                <div class="row">
-                    <div class="pick-box">
-                        <span class="coord" id="region-text">Chưa chọn vùng</span>
-                        <button class="pick" id="pick-hook-region">⬚ Chọn vùng</button>
-                    </div>
-                </div>
-                <div class="row" data-show="hookMode=text">
-                    <label>Chữ cần xuất hiện (không phân biệt dấu, hoa/thường)
-                        <input data-f="watchText" placeholder="Giật">
-                    </label>
-                </div>
-                <div class="row" data-show="hookMode=image">
-                    <div class="tpl">
-                        <div class="tpl-img" id="tpl-img">Chưa có ảnh mẫu</div>
-                        <div class="tpl-side">
-                            <button data-capture="hook">📷 Chụp mẫu</button>
-                            <span class="tiny">Trên trang, bấm <b>Alt+S</b> đúng lúc nút Giật đang sáng.</span>
-                        </div>
-                    </div>
-                </div>
-                <div class="row">
-                    <label data-show="hookMode=image">Giống tối thiểu (%) <input data-f="threshold" type="number" min="50" max="100"></label>
-                    <label>Kiểm tra mỗi (ms) <input data-f="watchPoll" type="number" min="10" step="10"></label>
-                    <label>Chờ tối đa (giây) <input data-f="watchTimeout" type="number" min="1"></label>
-                </div>
-                <div class="sub-block">
-                    <div class="sub-title">Thả lại khi gặp vấn đề <span class="tiny">(kiểm tra lúc chờ cá cắn)</span></div>
-                    <div class="row">
-                        <label>Thả lại khi
-                            <select data-f="recastLogic">
-                                <option value="any">Bất kỳ điều kiện nào khớp</option>
-                                <option value="all">Tất cả điều kiện đều khớp</option>
-                            </select>
-                        </label>
-                    </div>
-                    <div class="row">
-                        <label>Chưa kiểm tra trong (giây) sau khi thả câu
-                            <input data-f="recastGrace" type="number" min="0" step="0.5">
-                        </label>
-                    </div>
-                    <div id="recast-conds"></div>
-                    <p class="tiny" id="recast-empty">Chưa có điều kiện: chỉ thả lại khi hết thời gian chờ.</p>
-                    <div class="row">
-                        <button id="add-recast" class="wide dashed">＋ Thêm điều kiện thả lại</button>
-                    </div>
-                </div>
-                <div class="row">
-                    <button data-test="hook" class="wide">🔍 Thử nhận diện 30 giây (không bấm)</button>
-                </div>
-            </div>
-
-            <p class="warn" data-show="hookMode=timed">
-                Game ghi: <i>giật sớm thì cá hoảng bỏ đi</i>. Nhấn liên tục theo giờ dễ làm hỏng lượt câu.
-            </p>
-
-            <div class="row">
-                <label>Giật bằng
-                    <select data-f="hookInput">
-                        <option value="key">Phím</option>
-                        <option value="mouse">Click chuột</option>
-                    </select>
-                </label>
-                <label data-show="hookInput=key">Phím <input data-f="hookKey" maxlength="20" placeholder="F hoặc Space"></label>
-            </div>
-            <div class="row" data-show="hookInput=mouse">
-                <div class="pick-box">
-                    <span class="coord" id="hook-coord">Chưa chọn</span>
-                    <button class="pick" data-pick-fishing="hook">⌖ Chọn nút Giật</button>
-                </div>
-            </div>
-            <div class="row" data-show="hookMode=timed">
-                <label>Nhấn mỗi (ms) <input data-f="hookInterval" type="number" min="30" step="10"></label>
-                <label>Liên tục trong (giây) <input data-f="hookDuration" type="number" min="0" step="0.5"></label>
-            </div>
-        </div>
-
-        <div class="step">
-            <div class="step-title"><span class="num">3</span>Kéo cá</div>
-            <div class="row">
-                <label>Bằng
-                    <select data-f="reelInput">
-                        <option value="key">Phím</option>
-                        <option value="mouse">Chuột</option>
-                    </select>
-                </label>
-                <label>Kiểu
-                    <select data-f="reelStyle">
-                        <option value="watch">Giữ, nhả khi vùng khớp</option>
-                        <option value="hold">Giữ liên tục</option>
-                        <option value="tap">Nhấp liên tục</option>
-                    </select>
-                </label>
-            </div>
-            <div class="row">
-                <label data-show="reelInput=key">Phím <input data-f="reelKey" maxlength="20" placeholder="Space hoặc R"></label>
-                <div class="pick-box" data-show="reelInput=mouse">
-                    <span class="coord" id="reel-coord">Chưa chọn</span>
-                    <button class="pick" data-pick-fishing="reel">⌖ Chọn vị trí kéo</button>
-                </div>
-            </div>
-
-            <div data-show="reelStyle=watch">
-                <div class="row">
-                    <label>Nhả dây khi
-                        <select data-f="reelLogic">
-                            <option value="any">Bất kỳ điều kiện nào khớp</option>
-                            <option value="all">Tất cả điều kiện đều khớp</option>
-                        </select>
-                    </label>
-                </div>
-                <div class="row">
-                    <label>Kiểm tra mỗi (ms) <input data-f="reelPoll" type="number" min="10" step="10"></label>
-                    <span class="tiny" style="flex:2">Chữ HTML và canvas kiểm tra kịp ở 10–30 ms; ảnh chụp tab tối đa ~2 ảnh/giây (giới hạn của Chrome).</span>
-                </div>
-                <div id="reel-conds"></div>
-                <div class="row">
-                    <button id="add-cond" class="wide dashed">＋ Thêm điều kiện</button>
-                    <button data-test="reel" class="wide">🔍 Thử 30 giây</button>
-                </div>
-            </div>
-
-            <div class="row">
-                <label data-show="reelStyle=tap">Nhấp mỗi (ms) <input data-f="reelInterval" type="number" min="30" step="10"></label>
-                <label>Chờ sau khi giật (ms) <input data-f="reelDelay" type="number" min="0" step="50"></label>
-                <label>Kéo tối đa (giây) <input data-f="reelDuration" type="number" min="0" step="0.5"></label>
-            </div>
-        </div>
-
-        <div class="step">
-            <div class="step-title"><span class="num">4</span>Lặp lại</div>
-            <div class="row">
-                <label>Số lần thả (0 = vô hạn) <input data-f="baits" type="number" min="0"></label>
-                <label>Nghỉ giữa các lần (giây) <input data-f="restWait" type="number" min="0" step="0.5"></label>
-            </div>
-            <div class="estimate" id="fish-estimate"></div>
-        </div>
-        </div>
-    </section>
-
-    <!-- ========== NÂNG CAO ========== -->
-    <details class="group advanced">
-        <summary>Tùy chọn chung</summary>
-        <div class="row">
-            <label>Dao động thời gian (±%)
-                <input data-c="jitter" type="number" min="0" max="50">
-            </label>
-            <label>Tự dừng sau (phút, 0 = tắt)
-                <input data-c="stopAfter" type="number" min="0" step="1">
-            </label>
-        </div>
-    </details>
+    <p class="tiny home-foot">
+        Phím <b>`</b> trên trang game chạy/dừng tính năng mở gần nhất · <b>Esc</b> dừng.
+    </p>
 </main>
 
-<footer class="bottom">
-    <div id="message" class="message" hidden></div>
-    <div class="run">
-        <button id="start" class="primary">▶ Bắt đầu</button>
-        <button id="stop" class="stop">■ Dừng</button>
-    </div>
-    <div class="saved" id="saved">Tự động lưu</div>
-</footer>
+<!-- ========== TỪNG TÍNH NĂNG ========== -->
+<div id="view-feature" class="view" hidden>
+    <section class="profile-bar" id="profile-bar">
+        <select id="profile-select" title="Cấu hình đang dùng"></select>
+        <button class="icon" id="rename-profile" title="Đổi tên">✎</button>
+        <button class="icon" id="new-profile" title="Tạo cấu hình mới">＋</button>
+        <button class="icon" id="dup-profile" title="Nhân bản cấu hình">⧉</button>
+        <button class="icon danger" id="delete-profile" title="Xóa cấu hình">🗑</button>
+    </section>
+
+    <main>
+        <!-- ---------- CHUỖI THAO TÁC ---------- -->
+        <section id="pane-macro" class="pane" hidden>
+            <div class="list-head">
+                <span id="action-count">0 thao tác</span>
+                <button class="link" id="toggle-all">Thu gọn tất cả</button>
+            </div>
+
+            <div id="actions"></div>
+
+            <div id="empty" class="empty" hidden>
+                Chưa có thao tác nào. Thêm phím, click chuột hoặc khoảng chờ bên dưới.
+            </div>
+
+            <div class="add-row">
+                <button data-add="key">＋ Phím</button>
+                <button data-add="mouse">＋ Chuột</button>
+                <button data-add="wait">＋ Chờ</button>
+            </div>
+
+            <div class="group">
+                <div class="group-title">Lặp lại</div>
+                <div class="seg" id="loop-mode">
+                    <button data-v="once">1 lần</button>
+                    <button data-v="count">Số lần</button>
+                    <button data-v="infinite">Vô hạn</button>
+                </div>
+                <label class="inline" id="count-wrap">
+                    Số lần
+                    <input id="loop-count" type="number" min="1" value="10">
+                </label>
+            </div>
+        </section>
+
+        <!-- ---------- CÂU CÁ TỰ ĐỘNG ---------- -->
+        <section id="pane-fishing" class="pane" hidden>
+            <p class="note">
+                Đứng sát mép nước tới khi hiện chữ <b>«F · Câu cá»</b>, có hộp mồi giun, rồi bấm <b>Bắt đầu</b>.
+            </p>
+
+            <div class="group">
+                <div class="group-title">Tool tự làm</div>
+                <ol class="auto-steps">
+                    <li><b>Thả câu</b> bằng phím F.</li>
+                    <li><b>Giật</b> khi phao chìm hẳn, bỏ qua lúc cá mới mổ thử.</li>
+                    <li><b>Kéo cá</b>: giữ R để cuốn, nhả khi dây căng hoặc cá vùng; cá lao bên nào thì kéo A / D về bên kia.</li>
+                    <li><b>Lặp lại</b>; hết mồi hoặc đứng sai chỗ thì tự dừng và báo.</li>
+                </ol>
+            </div>
+
+            <div class="group">
+                <div class="group-title">Chạy bao nhiêu lượt</div>
+                <div class="seg" id="fish-loop">
+                    <button data-v="count">Số lượt</button>
+                    <button data-v="infinite">Vô hạn</button>
+                </div>
+                <div class="row">
+                    <label id="fish-count-wrap">Số lượt (lần thả câu) <input data-f="baits" type="number" min="1"></label>
+                    <label>Nghỉ giữa các lượt (giây) <input data-f="restWait" type="number" min="0" step="0.5"></label>
+                </div>
+                <p class="tiny loop-hint" id="fish-loop-hint"></p>
+            </div>
+
+            <p class="tiny">Giữ cửa sổ game hiển thị trên màn hình để tool phản ứng nhanh nhất.</p>
+        </section>
+
+        <details class="group advanced">
+            <summary>Tùy chọn chung</summary>
+            <div class="row">
+                <label>Dao động thời gian (±%)
+                    <input data-c="jitter" type="number" min="0" max="50">
+                </label>
+                <label>Tự dừng sau (phút, 0 = tắt)
+                    <input data-c="stopAfter" type="number" min="0" step="1">
+                </label>
+            </div>
+        </details>
+    </main>
+
+    <footer class="bottom">
+        <div id="message" class="message" hidden></div>
+        <div class="run">
+            <button id="start" class="primary">▶ Bắt đầu</button>
+            <button id="stop" class="stop">■ Dừng</button>
+        </div>
+        <div class="saved" id="saved">Tự động lưu</div>
+    </footer>
+</div>
 
 <dialog id="name-dialog">
     <form method="dialog">

@@ -8,6 +8,7 @@
     const DEFAULT_FISHING = {
         // 'auto' = tự đọc trạng thái câu cá của game, không cần cấu hình | 'manual' = các bước tùy chỉnh bên dưới
         fishMode: 'auto',
+        fishLoop: 'count',      // 'count' = chạy `baits` lượt | 'infinite' = tới khi dừng hoặc hết mồi
         castKey: 'F',
         castWait: 2,            // giây chờ sau khi thả câu
 
@@ -68,6 +69,12 @@
     // Bổ sung các trường thiếu cho cấu hình cũ
     function normalize(c = {}) {
         const fishing = { ...DEFAULT_FISHING, ...(c.fishing || {}) };
+        // Cấu hình cũ: số lần thả 0 nghĩa là vô hạn
+        if (!c.fishing?.fishLoop && c.fishing && !(+c.fishing.baits > 0)) {
+            fishing.fishLoop = 'infinite';
+            fishing.baits = DEFAULT_FISHING.baits;
+        }
+        if (fishing.fishLoop !== 'infinite') fishing.fishLoop = 'count';
         // Cấu hình cũ chỉ có một điều kiện nhả dây → chuyển thành danh sách
         if (!Array.isArray(fishing.reelConds)) {
             fishing.reelConds = [{
@@ -123,7 +130,7 @@
                 label: 'Câu cá tự động',
                 auto: true,
                 actions: [],
-                baits: Math.max(0, +f.baits || 0),
+                baits: f.fishLoop === 'infinite' ? 0 : Math.max(1, +f.baits || 1), // 0 = vô hạn
                 restMs: toMs(f.restWait, 's')
             };
         }
