@@ -603,7 +603,21 @@
     // Chờ tới khi giao diện game đổi (MutationObserver) hoặc hết ms. Tab bị ẩn thì Chrome hãm
     // setTimeout xuống ~1 lần/giây; MutationObserver không bị hãm nên vẫn phản ứng kịp.
     const changeWaiters = new Set();
-    const domWatch = new MutationObserver(() => {
+
+    // "Cá rỉa sạch mồi rồi bỏ đi! Thả lại thôi." chỉ hiện dưới dạng thông báo chữ (không có data-*),
+    // nên bắt chữ mới xuất hiện trên trang.
+    const RIA = /rỉa sạch mồi/i;
+    let riaAt = 0;
+    const hasRia = t => !!t && t.length < 400 && RIA.test(t.normalize('NFC'));
+
+    const domWatch = new MutationObserver(records => {
+        for (const r of records) {
+            if (r.type === 'characterData' ? hasRia(r.target.data)
+                : r.type === 'childList' && [...r.addedNodes].some(n => hasRia(n.textContent))) {
+                riaAt = Date.now();
+                break;
+            }
+        }
         const list = [...changeWaiters];
         changeWaiters.clear();
         list.forEach(fn => fn());
@@ -786,6 +800,7 @@
     }
 
     async function runAutoFish(plan) {
+        riaAt = 0;
         domWatch.observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true });
         try {
             return await autoFishLoop(plan);
@@ -797,8 +812,8 @@
 
     async function autoFishLoop(plan) {
         const total = plan.baits > 0 ? plan.baits : Infinity;
-        let casts = 0, caught = 0, castFails = 0;
-        let needRest = false, waitingSince = 0;
+        let casts = 0, caught = 0, castFails = 0, rias = 0;
+        let needRest = false, waitingSince = 0, castAt = 0;
         const step = note => hudStep({ note: `${note} · ${caught} cá` });
 
         while (!stopped) {
@@ -817,6 +832,19 @@
             if (st === 'bite') {
                 step('Giật!');
                 await hookFish();
+                continue;
+            }
+
+            // Cá rỉa sạch mồi: thu câu (nếu bảng chờ còn mở) và thả lại ngay, không nghỉ
+            if (riaAt > castAt && (st === 'waiting' || st === 'idle')) {
+                castAt = Date.now();
+                rias++;
+                toast('Cá rỉa mất mồi → thả lại ngay', 'running');
+                if (st === 'waiting') {
+                    qs(SEL.quit)?.click();
+                    await waitFor(() => fishState() === 'idle', 3000);
+                }
+                needRest = false;
                 continue;
             }
 
@@ -847,6 +875,7 @@
                 continue; // kiểm tra lại trạng thái sau khi nghỉ
             }
             step('Thả câu');
+            castAt = Date.now();
             await pressKey('F');
             casts++;
             updateHud(casts);
@@ -859,7 +888,7 @@
                 needRest = true;
             }
         }
-        return `Xong: thả ${casts} lần, câu được ${caught} con`;
+        return `Xong: thả ${casts} lần, câu được ${caught} con${rias ? `, ${rias} lần cá rỉa mồi` : ''}`;
     }
 
 

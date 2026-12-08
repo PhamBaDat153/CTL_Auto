@@ -19,6 +19,7 @@ Khi đang chạy, menu tô xanh tính năng đang chạy và có nút dừng nha
   - Thả câu bằng F; chờ tới khi nút **Giật** thật hiện ra mới bấm F (không bao giờ bấm nút «giật sớm» lúc phao mới nhấp).
   - Kéo cá kiểu **lực căng**: giữ R để cuốn, nhả khi lực căng ≥ ~76% hoặc cá vùng; cá lao phải thì giữ A, lao trái thì giữ D.
   - Kéo cá kiểu **thanh dọc**: giữ/nhả R theo quãng phanh để giữ cá trong vùng sáng.
+  - Cá rỉa sạch mồi thì thu câu (nếu còn đang chờ) và thả lại ngay, không nghỉ.
   - Thả 3 lần không được (hết mồi / đứng sai chỗ) thì tự dừng và báo.
   - Nên để cửa sổ game hiển thị: tab bị ẩn thì Chrome hãm bộ đếm giờ, tool vẫn phản ứng theo thay đổi giao diện nhưng kém mượt hơn.
 - **⌨ Chuỗi thao tác**: chọn cấu hình ở thanh trên cùng; thêm Phím / Chuột / Chờ, sắp xếp bằng ↑ ↓, nhân bản bằng ⧉.
