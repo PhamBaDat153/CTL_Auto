@@ -6,6 +6,8 @@
     if (globalThis.CTL) return;
 
     const DEFAULT_FISHING = {
+        // 'auto' = tự đọc trạng thái câu cá của game, không cần cấu hình | 'manual' = các bước tùy chỉnh bên dưới
+        fishMode: 'auto',
         castKey: 'F',
         castWait: 2,            // giây chờ sau khi thả câu
 
@@ -15,7 +17,8 @@
         watchText: 'Giật',      // chữ cần xuất hiện trong vùng
         template: null,         // {w, h, data (base64 RGB), thumb (dataURL)}
         threshold: 90,          // % giống nhau tối thiểu (ảnh mẫu)
-        watchPoll: 100,         // ms giữa mỗi lần kiểm tra
+        watchPoll: 100,         // ms giữa mỗi lần kiểm tra (chờ cá cắn)
+        reelPoll: 30,           // ms giữa mỗi lần kiểm tra lúc kéo cá
         watchTimeout: 40,       // giây chờ cá cắn tối đa
 
         hookInput: 'key',       // 'mouse' | 'key'
@@ -114,6 +117,17 @@
         }
 
         const f = c.fishing;
+        if (f.fishMode !== 'manual') {
+            return {
+                ...base,
+                label: 'Câu cá tự động',
+                auto: true,
+                actions: [],
+                baits: Math.max(0, +f.baits || 0),
+                restMs: toMs(f.restWait, 's')
+            };
+        }
+
         const input = (kind, key, x, y) =>
             kind === 'key' ? { input: 'key', key } : { input: 'mouse', button: 'left', x: +x || 0, y: +y || 0 };
 
@@ -122,7 +136,7 @@
                 type: 'holdWatch',
                 conds: f.reelConds,
                 logic: f.reelLogic === 'all' ? 'all' : 'any',
-                poll: f.watchPoll,
+                poll: f.reelPoll,
                 timeout: f.reelDuration,
                 press: input(f.reelInput, f.reelKey, f.reelX, f.reelY),
                 delay: 0

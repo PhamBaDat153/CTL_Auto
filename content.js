@@ -249,10 +249,15 @@
         }
     }
 
-    // Đường chậm: chụp tab (Chrome cho tối đa ~2 lần/giây)
+    // Đường chậm: chụp tab. Chrome chỉ cho ~2 lần/giây, nên có một "máy bơm" chụp liên tục
+    // ở tốc độ tối đa và mọi điều kiện dùng chung ảnh mới nhất (không mỗi điều kiện tự chụp).
+    const TAB_GAP = 510;
     let lastTabCapture = 0;
-    async function grabFromTab(r, size) {
-        const gap = 520 - (Date.now() - lastTabCapture);
+    let tabFrame = null;          // { bmp, at }
+    let pumpUsers = 0, pumpRunning = false, firstFrameWaiters = [];
+
+    async function captureTabOnce() {
+        const gap = TAB_GAP - (Date.now() - lastTabCapture);
         if (gap > 0) await new Promise(res => setTimeout(res, gap));
         lastTabCapture = Date.now();
 
@@ -264,18 +269,51 @@
         if (own.length) await new Promise(res => requestAnimationFrame(() => requestAnimationFrame(res)));
 
         let res;
+        const at = Date.now();
         try {
             res = await chrome.runtime.sendMessage({ capture: true }).catch(() => null);
         } finally {
             own.forEach((el, i) => { el.style.visibility = prev[i]; });
         }
         if (!res?.dataUrl) return null;
-        const blob = await (await fetch(res.dataUrl)).blob();
-        const bmp = await createImageBitmap(blob);
-        const k = bmp.width / window.innerWidth;
-        const f = featureFrom(bmp, r.x * k, r.y * k, r.w * k, r.h * k, size);
-        bmp.close();
+        const bmp = await createImageBitmap(await (await fetch(res.dataUrl)).blob());
+        return { bmp, at };
+    }
+
+    function setFrame(fr) {
+        if (!fr) return;
+        tabFrame?.bmp.close?.();
+        tabFrame = fr;
+        firstFrameWaiters.splice(0).forEach(res => res(fr));
+    }
+
+    async function pumpLoop() {
+        pumpRunning = true;
+        while (pumpUsers > 0) setFrame(await captureTabOnce());
+        pumpRunning = false;
+    }
+
+    // Bật/tắt chụp liên tục trong lúc theo dõi
+    function startPump() { pumpUsers++; if (!pumpRunning) pumpLoop(); }
+    function stopPump() { pumpUsers = Math.max(0, pumpUsers - 1); }
+
+    async function latestTabFrame() {
+        if (pumpUsers > 0) {
+            if (tabFrame && Date.now() - tabFrame.at < 2000) return tabFrame;
+            return new Promise(res => firstFrameWaiters.push(res));
+        }
+        const fr = await captureTabOnce(); // dùng lẻ (vd. Alt+S chụp mẫu)
+        setFrame(fr);
+        return fr;
+    }
+
+    async function grabFromTab(r, size) {
+        const fr = await latestTabFrame();
+        if (!fr) return null;
+        const k = fr.bmp.width / window.innerWidth;
+        const f = featureFrom(fr.bmp, r.x * k, r.y * k, r.w * k, r.h * k, size);
         f.src = 'tab';
+        f.at = fr.at;
         return f;
     }
 
@@ -312,6 +350,12 @@
     }
 
     // Kiểm tra một lần: trả về { hit, info }
+    // Ảnh chụp tab có độ trễ: hiện tuổi ảnh để biết
+    const ageText = f => f.src === 'tab' && f.at ? ` (ảnh ${((Date.now() - f.at) / 1000).toFixed(1)}s)` : '';
+
+    // Điều kiện ảnh có cần chụp tab không (ảnh mẫu không lấy từ canvas)
+    const needsTab = list => list.some(c => c && c.method === 'image' && c.template && c.template.src !== 'canvas');
+
     async function checkWatch(a) {
         const r = a.region;
         if (a.method === 'text') {
@@ -330,9 +374,9 @@
             // Có ảnh lúc bình thường: khớp khi giống ảnh "cần nhả" hơn ảnh "bình thường"
             const base = similarity(f, neg);
             const hit = score > base + (+a.margin || 2);
-            return { hit, info: `mẫu ${score.toFixed(0)}% / bình thường ${base.toFixed(0)}%` };
+            return { hit, info: `mẫu ${score.toFixed(0)}% / bình thường ${base.toFixed(0)}%${ageText(f)}` };
         }
-        return { hit: score >= (+a.threshold || 90), info: `khớp ${score.toFixed(0)}%/${a.threshold}%` };
+        return { hit: score >= (+a.threshold || 90), info: `khớp ${score.toFixed(0)}%/${a.threshold}%${ageText(f)}` };
     }
 
     // Chờ tới khi khớp rồi bấm; false nếu hết giờ
@@ -355,32 +399,38 @@
         if (!condsReady(abort, 'điều kiện thả lại')) return false;
 
         const end = Date.now() + toMs(a.timeout || 40, 's');
-        const poll = Math.max(30, +a.poll || 100);
-        while (!stopped && Date.now() < end) {
-            const t0 = Date.now();
-            const { hit, info } = await checkWatch(a);
-            if (hit && !dryRun) {
-                await doInput(a.press);
-                hudInfo('đã giật');
-                return true;
-            }
-            let shown = info;
-            const graceLeft = lastCastAt + toMs(a.abortGrace || 0, 's') - Date.now();
-            if (!hit && abort.length && graceLeft > 0) {
-                shown += ` · thả lại: chờ ${(graceLeft / 1000).toFixed(1)} giây`;
-            } else if (!hit && abort.length) {
-                const r = await checkConds(abort, a.abortLogic === 'all' ? 'all' : 'any');
-                shown += ` · thả lại: ${r.info}`;
-                if (r.hit && !dryRun) {
-                    hudInfo('gặp điều kiện thả lại');
-                    toast('Gặp điều kiện thả lại → thả câu lại', 'stopped');
-                    return 'recast';
+        const poll = Math.max(10, +a.poll || 100);
+        const pump = needsTab([a, ...abort]);
+        if (pump) startPump();
+        try {
+            while (!stopped && Date.now() < end) {
+                const t0 = Date.now();
+                const { hit, info } = await checkWatch(a);
+                if (hit && !dryRun) {
+                    await doInput(a.press);
+                    hudInfo('đã giật');
+                    return true;
                 }
-                if (r.hit && dryRun) flashHud();
+                let shown = info;
+                const graceLeft = lastCastAt + toMs(a.abortGrace || 0, 's') - Date.now();
+                if (!hit && abort.length && graceLeft > 0) {
+                    shown += ` · thả lại: chờ ${(graceLeft / 1000).toFixed(1)} giây`;
+                } else if (!hit && abort.length) {
+                    const r = await checkConds(abort, a.abortLogic === 'all' ? 'all' : 'any');
+                    shown += ` · thả lại: ${r.info}`;
+                    if (r.hit && !dryRun) {
+                        hudInfo('gặp điều kiện thả lại');
+                        toast('Gặp điều kiện thả lại → thả câu lại', 'stopped');
+                        return 'recast';
+                    }
+                    if (r.hit && dryRun) flashHud();
+                }
+                hudInfo(shown);
+                if (hit && dryRun) flashHud();
+                await wait(Math.max(0, poll - (Date.now() - t0)));
             }
-            hudInfo(shown);
-            if (hit && dryRun) flashHud();
-            await wait(Math.max(0, poll - (Date.now() - t0)));
+        } finally {
+            if (pump) stopPump();
         }
         return false;
     }
@@ -397,18 +447,17 @@
 
     // Kiểm tra danh sách điều kiện: 'any' = một cái khớp là đủ, 'all' = tất cả phải khớp
     async function checkConds(conds, logic) {
+        // Kiểm tra mọi điều kiện cùng lúc (ảnh dùng chung một lần chụp)
+        const results = await Promise.all(conds.map(c => checkWatch(c).catch(() => ({ hit: false, info: 'lỗi' }))));
         const parts = [];
         let hits = 0, holdMs = 0;
-        for (let i = 0; i < conds.length; i++) {
-            const { hit, info } = await checkWatch(conds[i]);
+        results.forEach(({ hit, info }, i) => {
             parts.push(`${i + 1}${hit ? '✓' : '✗'} ${info}`);
             if (hit) {
                 hits++;
                 holdMs = Math.max(holdMs, toMs(conds[i].releaseFor || 0, 's'));
             }
-            if (logic === 'any' && hit) break;      // đã đủ để nhả
-            if (logic === 'all' && !hit) break;     // chắc chắn chưa đủ
-        }
+        });
         const hit = logic === 'all' ? hits === conds.length : hits > 0;
         return { hit, info: parts.join(' | '), holdMs: hit ? holdMs : 0 };
     }
@@ -420,8 +469,10 @@
         if (!condsReady(conds, 'điều kiện nhả dây')) return false;
         const logic = a.logic === 'all' ? 'all' : 'any';
         const end = Date.now() + toMs(a.timeout || 8, 's');
-        const poll = Math.max(30, +a.poll || 100);
+        const poll = Math.max(10, +a.poll || 30);
         let holding = false;
+        const pump = needsTab(conds);
+        if (pump) startPump();
         try {
             // Giữ ngay khi vào bước kéo, không đợi lần kiểm tra đầu
             if (!dryRun && !stopped) {
@@ -453,6 +504,7 @@
             }
         } finally {
             if (holding) inputUp(a.press);
+            if (pump) stopPump();
         }
         return true;
     }
@@ -512,6 +564,304 @@
         hideHud();
         chrome.storage.local.set({ runStatus: 'stopped' });
     }
+
+    // ==============================
+    // CÂU CÁ TỰ ĐỘNG (đọc trạng thái game từ DOM, không cần cấu hình)
+    // ==============================
+    // Game gắn thuộc tính data-* lên giao diện câu cá:
+    //   chờ cá: [data-cau-ca="cho" | "thu_nho" | "giat_som"]  (giat_som = giật sớm, KHÔNG bấm)
+    //   cá cắn: button[data-cau-ca="giat"]                      → bấm F
+    //   kéo cá kiểu lực căng: [data-mini="cau_cang"] data-vung (2 = cá vùng), data-ca (hướng lao),
+    //                         [data-keo-cang] lực căng 0..1        → giữ/nhả R, giữ A/D ngược hướng cá
+    //   kéo cá kiểu thanh dọc: [data-mini="cau_ca"]             → giữ/nhả R để giữ cá trong vùng
+    //   câu được: [data-cau-ca="khoe"]
+
+    const SEL = {
+        tension: '[data-mini="cau_cang"]',
+        bar: '[data-mini="cau_ca"]',
+        bite: 'button[data-cau-ca="giat"]',
+        waiting: '[data-cau-ca="cho"], [data-cau-ca="thu_nho"], [data-cau-ca="giat_som"]',
+        caught: '[data-cau-ca="khoe"]',
+        quit: '[data-cau-ca-thoi]'
+    };
+    const qs = s => document.querySelector(s);
+
+    function fishState() {
+        if (qs(SEL.tension)) return 'tension';
+        if (qs(SEL.bar)) return 'bar';
+        if (qs(SEL.bite)) return 'bite';
+        if (qs(SEL.waiting)) return 'waiting';
+        return 'idle';
+    }
+
+    // "43.5%" hoặc "calc(43.5% - 14px)" → 0.435
+    const pct = v => {
+        const m = /(-?[\d.]+)%/.exec(v || '');
+        return m ? +m[1] / 100 : NaN;
+    };
+
+    // Chờ tới khi giao diện game đổi (MutationObserver) hoặc hết ms. Tab bị ẩn thì Chrome hãm
+    // setTimeout xuống ~1 lần/giây; MutationObserver không bị hãm nên vẫn phản ứng kịp.
+    const changeWaiters = new Set();
+    const domWatch = new MutationObserver(() => {
+        const list = [...changeWaiters];
+        changeWaiters.clear();
+        list.forEach(fn => fn());
+    });
+
+    function tick(ms) {
+        if (stopped) return Promise.resolve();
+        return new Promise(resolve => {
+            const done = () => {
+                clearTimeout(timer);
+                changeWaiters.delete(done);
+                resolve();
+            };
+            const timer = setTimeout(done, ms);
+            changeWaiters.add(done);
+        });
+    }
+
+    async function waitFor(fn, ms) {
+        const end = Date.now() + ms;
+        while (!stopped && Date.now() < end) {
+            if (fn()) return true;
+            await wait(30);
+        }
+        return !stopped && fn();
+    }
+
+    // Giữ phím KHÔNG gửi keydown lặp: phím lặp lọt qua bộ lọc của mini-game làm nhân vật di chuyển
+    function downKey(key) {
+        if (heldKeys.has(key)) return;
+        heldKeys.add(key);
+        keyEvent('keydown', key);
+    }
+
+    // Giữ/nhả R có giới hạn tần suất (mỗi lần đổi là một gói tin gửi lên server)
+    function reelSwitch() {
+        let on = false, at = 0;
+        return {
+            set(want) {
+                if (want === on || performance.now() - at < 50) return;
+                on = want;
+                at = performance.now();
+                want ? downKey('R') : releaseKey('R');
+            },
+            get on() { return on; },
+            off() { on = false; releaseKey('R'); }
+        };
+    }
+
+    // Lặp tới khi khung mini-game biến mất hẳn. Tìm lại khung mỗi vòng: giao diện có thể vẽ lại phần tử mới.
+    async function* miniFrames(sel) {
+        let goneAt = 0;
+        while (!stopped) {
+            const root = qs(sel);
+            if (!root) {
+                goneAt ||= Date.now();
+                if (Date.now() - goneAt > 250) return;
+                await tick(16);
+                continue;
+            }
+            goneAt = 0;
+            yield root;
+        }
+    }
+
+    // ----- Kéo cá kiểu lực căng -----
+    async function playTension() {
+        const reel = reelSwitch();
+        let dir = 0; // -1 = giữ A, 1 = giữ D
+        const dirKey = d => (d < 0 ? 'A' : 'D');
+        try {
+            for await (const root of miniFrames(SEL.tension)) {
+                const vung = +root.dataset.vung || 0;   // 0 bình thường, 1 sắp vùng, 2 đang vùng
+                const ca = +root.dataset.ca || 0;       // 1 lao phải, -1 lao trái
+                const cang = parseFloat(root.querySelector('[data-keo-cang]')?.dataset.keoCang) || 0;
+                const tienDo = parseFloat(root.querySelector('[data-keo-cang-tien-do]')?.dataset.keoCangTienDo) || 0;
+                const tired = vung === 0 && ca === 0 && /mệt/i.test(root.textContent);
+
+                // Ngưỡng nhả / giữ lại (có trễ để không bật tắt liên tục). Thanh đỏ từ 0.80.
+                const hi = vung === 1 ? 0.62 : tired ? 0.86 : 0.76;
+                const lo = vung === 1 ? 0.40 : 0.55;
+                if (vung === 2 || cang >= hi) reel.set(false);
+                else if (cang <= lo || (!reel.on && cang < hi - 0.12)) reel.set(true);
+
+                // Cá lao bên nào thì kéo cần về bên kia
+                const want = ca > 0 ? -1 : ca < 0 ? 1 : 0;
+                if (want !== dir) {
+                    if (dir) releaseKey(dirKey(dir));
+                    if (want) downKey(dirKey(want));
+                    dir = want;
+                }
+
+                hudInfo(`căng ${Math.round(cang * 100)}% · ${vung === 2 ? 'CÁ VÙNG, nhả' : reel.on ? 'cuốn' : 'nhả'}` +
+                    `${dir ? ` · kéo ${dir < 0 ? 'trái (A)' : 'phải (D)'}` : ''} · bờ ${Math.round(tienDo * 100)}%`);
+                await tick(20);
+            }
+        } finally {
+            reel.off();
+            if (dir) releaseKey(dirKey(dir));
+        }
+    }
+
+    // ----- Kéo cá kiểu thanh dọc -----
+    // Trả về { kim: vị trí phần mình điều khiển, c: vị trí cá/vùng đích, w: độ rộng vùng } theo tỉ lệ 0..1
+    function readBar(root) {
+        const box = root.querySelector('[data-keo-can]');
+        if (box) {
+            // Kiểu mới: khung xanh (mình giữ) đuổi theo bóng cá
+            const h = pct(box.style.height);
+            return {
+                kim: pct(box.style.bottom) + h / 2,
+                c: pct(root.querySelector('[data-keo-bong]')?.style.bottom),
+                w: h
+            };
+        }
+        // Kiểu cũ: kim vàng (mình giữ) phải nằm trong vùng sáng
+        let kim = NaN, c = NaN, w = NaN;
+        root.querySelectorAll('div').forEach(d => {
+            const b = d.style.bottom;
+            if (!b || !b.includes('%')) return;
+            if (b.startsWith('calc')) kim = pct(b);
+            else if (d.style.border) {
+                w = pct(d.style.height);
+                c = pct(b) + w / 2;
+            }
+        });
+        return { kim, c, w };
+    }
+
+    // Quãng đường còn trôi khi đổi hướng lực: dv/dt = -a - k·v (k: giảm chấn của game, can = 0.35)
+    const DAMP = -Math.log(0.35);
+    const ACC_UP = 1.9, ACC_DOWN = 1.5;
+    const coast = (v, a) => v <= 0 ? 0 : v / DAMP - (a / (DAMP * DAMP)) * Math.log(1 + DAMP * v / a);
+
+    async function playBar() {
+        const reel = reelSwitch();
+        let prev = null, v = 0, vc = 0;
+        try {
+            for await (const root of miniFrames(SEL.bar)) {
+                const { kim, c, w } = readBar(root);
+                if (!Number.isFinite(kim) || !Number.isFinite(c)) { await tick(16); continue; }
+                const now = performance.now();
+                if (prev) {
+                    const dt = (now - prev.t) / 1000;
+                    if (dt > 0.004) {
+                        v = v * 0.5 + ((kim - prev.kim) / dt) * 0.5;
+                        vc = vc * 0.7 + ((c - prev.c) / dt) * 0.3;
+                    }
+                }
+                prev = { kim, c, t: now };
+
+                // Đích: vị trí cá một chút nữa; điều khiển theo quãng phanh để không vọt qua
+                const target = c + vc * 0.12;
+                const hold = v >= 0
+                    ? kim + coast(v, ACC_DOWN) < target   // đang lên: nhả bây giờ thì dừng ở đâu?
+                    : kim - coast(-v, ACC_UP) < target;   // đang xuống: giữ bây giờ thì dừng ở đâu?
+                reel.set(hold);
+
+                const inside = Math.abs(kim - c) <= (w || 0) / 2;
+                hudInfo(`${inside ? 'trong vùng' : 'lệch'} · cá ${Math.round(c * 100)} · cần ${Math.round(kim * 100)} · ${reel.on ? 'giữ' : 'nhả'}`);
+                await tick(16);
+            }
+        } finally {
+            reel.off();
+        }
+    }
+
+    // ----- Giật -----
+    // Mỗi lần cá cắn chỉ giật MỘT lần: nút có thể còn hiện thêm chút vì độ trễ mạng,
+    // giật lặp lại dễ bị game tính là giật sớm.
+    let lastHookAt = 0;
+    async function hookFish() {
+        if (Date.now() - lastHookAt < 3000) { await tick(100); return; }
+        // Phản xạ như người; tab bị ẩn thì bấm ngay (setTimeout lúc đó trễ tới ~1 giây, cá thoát)
+        if (!document.hidden) await wait(60 + Math.random() * 120);
+        if (stopped || !qs(SEL.bite)) return;
+        lastHookAt = Date.now();
+        await pressKey('F');
+        await waitFor(() => !qs(SEL.bite), 1500);
+    }
+
+    async function runAutoFish(plan) {
+        domWatch.observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true });
+        try {
+            return await autoFishLoop(plan);
+        } finally {
+            domWatch.disconnect();
+            changeWaiters.forEach(fn => fn());
+        }
+    }
+
+    async function autoFishLoop(plan) {
+        const total = plan.baits > 0 ? plan.baits : Infinity;
+        let casts = 0, caught = 0, castFails = 0;
+        let needRest = false, waitingSince = 0;
+        const step = note => hudStep({ note: `${note} · ${caught} cá` });
+
+        while (!stopped) {
+            const st = fishState();
+            if (st !== 'waiting') waitingSince = 0;
+
+            if (st === 'tension' || st === 'bar') {
+                step(st === 'tension' ? 'Kéo cá (lực căng)' : 'Kéo cá (giữ trong vùng)');
+                if (st === 'tension') await playTension();
+                else await playBar();
+                if (await waitFor(() => qs(SEL.caught), 1500)) caught++;
+                needRest = true;
+                continue;
+            }
+
+            if (st === 'bite') {
+                step('Giật!');
+                await hookFish();
+                continue;
+            }
+
+            if (st === 'waiting') {
+                castFails = 0;
+                waitingSince ||= Date.now();
+                const sec = Math.floor((Date.now() - waitingSince) / 1000);
+                step('Chờ cá cắn');
+                hudInfo(`${sec} giây`);
+                if (sec > 120) {
+                    // Treo quá lâu: thu câu rồi thả lại
+                    qs(SEL.quit)?.click();
+                    toast('Chờ quá lâu, thu câu thả lại', 'stopped');
+                    await waitFor(() => fishState() === 'idle', 3000);
+                    needRest = true;
+                }
+                await tick(250); // thức dậy ngay khi nút Giật hiện ra
+                continue;
+            }
+
+            // idle: thả câu
+            if (casts >= total) break;
+            if (needRest) {
+                step('Nghỉ');
+                hudInfo('');
+                await wait(vary(plan.restMs));
+                needRest = false;
+                continue; // kiểm tra lại trạng thái sau khi nghỉ
+            }
+            step('Thả câu');
+            await pressKey('F');
+            casts++;
+            updateHud(casts);
+            if (!(await waitFor(() => fishState() !== 'idle', 4000))) {
+                casts--;
+                if (++castFails >= 3) {
+                    stop('Không thả được câu: hết mồi hoặc chưa đứng sát mép nước («F · Câu cá»)');
+                    break;
+                }
+                needRest = true;
+            }
+        }
+        return `Xong: thả ${casts} lần, câu được ${caught} con`;
+    }
+
 
     // ==============================
     // ENGINE
@@ -579,7 +929,7 @@
     async function run(rawConfig) {
         if (!stopped) return;
         const plan = buildPlan(rawConfig);
-        if (!plan.actions.length) {
+        if (!plan.auto && !plan.actions.length) {
             toast('Chưa có thao tác nào', 'stopped');
             return;
         }
@@ -589,7 +939,8 @@
         chrome.storage.local.set({ runStatus: 'running' });
 
         const startedAt = Date.now();
-        const total = plan.loopMode === 'infinite' ? Infinity
+        const total = plan.auto ? (plan.baits > 0 ? plan.baits : Infinity)
+            : plan.loopMode === 'infinite' ? Infinity
             : plan.loopMode === 'count' ? plan.loopCount : 1;
 
         let stopTimer;
@@ -599,26 +950,35 @@
 
         showHud(plan, startedAt, total);
 
-        let n = 0;
-        while (!stopped && n < total) {
-            updateHud(n + 1);
-            let skipping = false;
-            for (const a of plan.actions) {
-                if (stopped) break;
-                if (skipping && !a.always) continue;
-                hudStep(a);
-                if (!(await runAction(a))) skipping = true; // hết giờ chờ cá: bỏ qua kéo cá
+        let doneText = '';
+        try {
+            if (plan.auto) {
+                updateHud(0);
+                doneText = await runAutoFish(plan);
+            } else {
+                let n = 0;
+                while (!stopped && n < total) {
+                    updateHud(n + 1);
+                    let skipping = false;
+                    for (const a of plan.actions) {
+                        if (stopped) break;
+                        if (skipping && !a.always) continue;
+                        hudStep(a);
+                        if (!(await runAction(a))) skipping = true; // hết giờ chờ cá: bỏ qua kéo cá
+                    }
+                    n++;
+                }
+                doneText = `Hoàn tất ${n} lượt`;
             }
-            n++;
+        } finally {
+            clearTimeout(stopTimer);
+            releaseAll();
         }
-
-        clearTimeout(stopTimer);
-        releaseAll();
         const finishedNaturally = !stopped;
         stopped = true;
         hideHud();
         chrome.storage.local.set({ runStatus: 'stopped' });
-        if (finishedNaturally) toast(`Hoàn tất ${n} lượt`, 'running');
+        if (finishedNaturally) toast(doneText, 'running', 4000);
     }
 
     function stop(reason = 'Đã dừng') {
@@ -907,7 +1267,8 @@
             return;
         }
 
-        if (e.key === 'Shift' && !e.repeat && !isTyping(e.target)) {
+        if (e.code === 'Backquote' && !e.repeat && !isTyping(e.target)) {
+            e.preventDefault();
             toggle();
         }
     }, true);

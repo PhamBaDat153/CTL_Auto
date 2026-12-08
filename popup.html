@@ -11,7 +11,7 @@
     <img src="logo.png" alt="" class="logo">
     <div class="title">
         <h1>Cổ Tiên Lộ Auto</h1>
-        <span class="sub">Shift: chạy/dừng · Esc: dừng</span>
+        <span class="sub">` : chạy/dừng · Esc: dừng</span>
     </div>
     <span id="status" class="status ready">Sẵn sàng</span>
 </header>
@@ -65,9 +65,31 @@
 
     <!-- ========== CÂU CÁ ========== -->
     <section id="pane-fishing" class="pane" hidden>
+        <div class="row">
+            <label>Chế độ
+                <select data-f="fishMode">
+                    <option value="auto">Tự động hoàn toàn (không cần cấu hình)</option>
+                    <option value="manual">Tùy chỉnh (chọn vùng / ảnh mẫu)</option>
+                </select>
+            </label>
+        </div>
+
+        <div data-show="fishMode=auto">
+            <p class="note">
+                Đứng sát mép nước (hiện chữ «F · Câu cá»), có mồi, rồi bấm <b>Bắt đầu</b> hoặc phím <b>`</b> trên trang.
+                Tool tự thả câu, chờ phao chìm hẳn mới giật, tự kéo cá (nhả dây khi lực căng cao hoặc cá vùng,
+                kéo cần A/D ngược hướng cá lao) và lặp lại. Giữ tab game hiển thị trên màn hình khi chạy.
+            </p>
+            <div class="row">
+                <label>Số lần thả (0 = tới khi hết mồi) <input data-f="baits" type="number" min="0"></label>
+                <label>Nghỉ giữa các lần (giây) <input data-f="restWait" type="number" min="0" step="0.5"></label>
+            </div>
+        </div>
+
+        <div data-show="fishMode=manual">
         <p class="note">
             Đứng sát mép nước (hiện chữ «F · Câu cá») trước khi chạy.
-            Phím tắt trên trang: <b>Shift</b> chạy/dừng · <b>Esc</b> dừng · <b>Alt+S</b> chụp ảnh mẫu (cho nút 📷 vừa bấm).
+            Phím tắt trên trang: <b>`</b> chạy/dừng · <b>Esc</b> dừng · <b>Alt+S</b> chụp ảnh mẫu (cho nút 📷 vừa bấm).
         </p>
 
         <div class="step">
@@ -113,7 +135,7 @@
                 </div>
                 <div class="row">
                     <label data-show="hookMode=image">Giống tối thiểu (%) <input data-f="threshold" type="number" min="50" max="100"></label>
-                    <label>Kiểm tra mỗi (ms) <input data-f="watchPoll" type="number" min="30" step="10"></label>
+                    <label>Kiểm tra mỗi (ms) <input data-f="watchPoll" type="number" min="10" step="10"></label>
                     <label>Chờ tối đa (giây) <input data-f="watchTimeout" type="number" min="1"></label>
                 </div>
                 <div class="sub-block">
@@ -201,6 +223,10 @@
                         </select>
                     </label>
                 </div>
+                <div class="row">
+                    <label>Kiểm tra mỗi (ms) <input data-f="reelPoll" type="number" min="10" step="10"></label>
+                    <span class="tiny" style="flex:2">Chữ HTML và canvas kiểm tra kịp ở 10–30 ms; ảnh chụp tab tối đa ~2 ảnh/giây (giới hạn của Chrome).</span>
+                </div>
                 <div id="reel-conds"></div>
                 <div class="row">
                     <button id="add-cond" class="wide dashed">＋ Thêm điều kiện</button>
@@ -222,6 +248,7 @@
                 <label>Nghỉ giữa các lần (giây) <input data-f="restWait" type="number" min="0" step="0.5"></label>
             </div>
             <div class="estimate" id="fish-estimate"></div>
+        </div>
         </div>
     </section>
 

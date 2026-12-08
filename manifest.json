@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Cổ Tiên Lộ Auto",
-  "version": "1.5.0",
-  "description": "Auto click / chuỗi phím hẹn giờ, câu cá nhận diện chữ HTML hoặc ảnh mẫu để giật, kéo và thả lại.",
+  "version": "1.6.0",
+  "description": "Auto click / chuỗi phím hẹn giờ, câu cá tự động hoàn toàn (đọc trạng thái game) hoặc tùy chỉnh theo chữ / ảnh mẫu.",
   "icons": {
     "16": "logo.png",
     "32": "logo.png",

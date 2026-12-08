@@ -653,6 +653,7 @@ function validate() {
     const c = cfg();
     if (c.mode === 'fishing') {
         const f = c.fishing;
+        if (f.fishMode !== 'manual') return ''; // tự động: không cần cấu hình gì
         if (f.hookMode !== 'timed' && !f.watchRegion?.w) return 'Chưa chọn vùng theo dõi (bước 2).';
         if (f.hookMode === 'text' && !f.watchText?.trim()) return 'Chưa nhập chữ cần khớp (bước 2).';
         if (f.hookMode === 'image' && !f.template) return 'Chưa chụp ảnh mẫu (bước 2).';
@@ -772,9 +773,9 @@ chrome.storage.onChanged.addListener((changes, area) => {
 $('#start').onclick = start;
 $('#stop').onclick = stop;
 
-// Shift trong popup: chạy/dừng (bỏ qua khi đang gõ)
+// Phím ` trong popup: chạy/dừng (bỏ qua khi đang gõ)
 document.addEventListener('keydown', e => {
-    if (e.key !== 'Shift' || e.repeat) return;
+    if (e.code !== 'Backquote' || e.repeat) return;
     if (e.target.closest('input, select, textarea, dialog')) return;
     e.preventDefault();
     chrome.storage.local.get('runStatus', r => r.runStatus === 'running' ? stop() : start());
