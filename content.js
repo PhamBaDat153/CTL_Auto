@@ -582,7 +582,13 @@
         bite: 'button[data-cau-ca="giat"]',
         waiting: '[data-cau-ca="cho"], [data-cau-ca="thu_nho"], [data-cau-ca="giat_som"]',
         caught: '[data-cau-ca="khoe"]',
-        quit: '[data-cau-ca-thoi]'
+        quit: '[data-cau-ca-thoi]',
+        // Thiên Trì Điếu Hội (ao câu chung)
+        pond: '[data-ao-cau]',
+        kingCast: 'button[data-ao-cau="tha_vuong"]', // nút «Thả câu Cá Vương», chỉ hiện khi thả được
+        kingBadge: '[data-ao-cau="vuong"]',         // «Đợt x/y · cắn sau Ns»
+        bossBadge: '[data-ao-cau="boss"]',          // cả ao đang đánh Cá Vương, chưa câu được
+        pondBait: '[data-ao-cau="moi"]'             // «còn/tổng» mồi Thiên Trì
     };
     const qs = s => document.querySelector(s);
 
@@ -604,18 +610,76 @@
     // setTimeout xuống ~1 lần/giây; MutationObserver không bị hãm nên vẫn phản ứng kịp.
     const changeWaiters = new Set();
 
-    // "Cá rỉa sạch mồi rồi bỏ đi! Thả lại thôi." chỉ hiện dưới dạng thông báo chữ (không có data-*),
-    // nên bắt chữ mới xuất hiện trên trang.
-    const RIA = /rỉa sạch mồi/i;
+    // Kết quả lượt câu chỉ hiện dưới dạng thông báo chữ (không có data-*), nên bắt chữ mới xuất hiện trên trang.
+    const NOTICES = [
+        // Cá Vương (Thiên Trì): đặt trước để không lẫn với thông báo cá thường
+        { kind: 'vuong_ok', re: /kéo được cá vương lên/i, label: 'kéo được Cá Vương' },
+        { kind: 'vuong_hut', re: /cá vương vùng thoát khỏi lưỡi câu/i, label: 'giật trễ, Cá Vương thoát' },
+        { kind: 'vuong_dut', re: /cá vương vùng đứt dây/i, label: 'Cá Vương vùng đứt dây' },
+        { kind: 'vuong_tre', re: /không kịp quăng câu/i, label: 'Cá Vương sắp cắn, không kịp thả' },
+        { kind: 'vuong_giat', re: /giật trúng \(trễ|móc được cá vương/i, label: 'móc được Cá Vương' },
+        { kind: 'vuong_mo', re: /cá vương nổi lên|bấm f thả câu lại|cá vương hết máu/i, label: 'mở đợt câu Cá Vương' },
+        // Gợi ý cách kéo riêng của con đang cắn câu
+        { hint: 'lan_sau', re: /lặn sâu|vùng rất lâu/i },
+        { hint: 'lao_nhanh', re: /lao rất nhanh/i },
+        { hint: 'quay_manh', re: /quẫy dày|giật mạnh/i },
+        // Cá thường
+        { kind: 'ria', re: /rỉa sạch mồi/i, label: 'cá rỉa sạch mồi' },
+        { kind: 'dut_day', re: /dây căng quá, phựt|phựt một tiếng/i, label: 'đứt dây vì căng quá' },
+        { kind: 'dut', re: /giãy đứt dây/i, label: 'cá giãy đứt dây (cuốn lúc cá vùng)' },
+        { kind: 'thoat', re: /kéo lâu quá|cá vùng thoát/i, label: 'kéo lâu quá, cá thoát' }
+    ];
     let riaAt = 0;
-    const hasRia = t => !!t && t.length < 400 && RIA.test(t.normalize('NFC'));
+    let lastNotice = null; // { kind, label, at, ms }
+    let hints = [];        // [{ hint, at }]
+    let kingUntil = 0;     // đang trong đợt câu Cá Vương tới lúc này
+
+    function scanNotice(t) {
+        if (!t || t.length > 400) return;
+        t = t.normalize('NFC');
+        const n = NOTICES.find(x => x.re.test(t));
+        if (!n) return;
+        const at = Date.now();
+        if (n.hint) {
+            hints.push({ hint: n.hint, at });
+            if (hints.length > 20) hints.shift();
+            return;
+        }
+        const ms = /trễ\s*(\d+)\s*ms/i.exec(t);
+        lastNotice = { kind: n.kind, label: n.label, at, ms: ms ? +ms[1] : undefined };
+        if (n.kind === 'ria') riaAt = at;
+        if (n.kind.startsWith('vuong_')) kingUntil = Math.max(kingUntil, at + 120000);
+    }
+
+    // Đợt câu Cá Vương: nút thả câu Cá Vương / bảng đợt đang hiện, hoặc vừa có thông báo về nó
+    function kingActive() {
+        if (qs(SEL.kingCast) || qs(SEL.kingBadge)) kingUntil = Math.max(kingUntil, Date.now() + 120000);
+        return Date.now() < kingUntil;
+    }
+
+    // Thiên Trì: lúc nào thả câu được? (null = không ở Thiên Trì / bảng hội câu đang ẩn)
+    function pondCastable() {
+        if (!qs(SEL.pond)) return null;
+        if (qs(SEL.kingCast)) return { ok: true, king: true };
+        if (qs(SEL.bossBadge)) return { ok: false, why: 'Cả ao đang đánh Cá Vương, chờ đợt câu' };
+        if (qs(SEL.kingBadge)) return { ok: false, why: 'Đợt Cá Vương: chờ nút thả câu' };
+        const bait = /(\d+)\s*\/\s*\d+/.exec(qs(SEL.pondBait)?.textContent || '');
+        if (!bait) return { ok: false, why: 'Chưa tới giờ câu' };
+        if (+bait[1] <= 0) return { ok: false, why: 'Hết mồi Thiên Trì, chờ đợt Cá Vương' };
+        return { ok: true };
+    }
+
+    // Bỏ qua HUD/thông báo của chính tool (chữ trong đó trùng với thông báo game)
+    const ownNode = n => {
+        const el = n.nodeType === 1 ? n : n.parentElement;
+        return !!el?.closest('[id^="ctl-auto"]');
+    };
 
     const domWatch = new MutationObserver(records => {
         for (const r of records) {
-            if (r.type === 'characterData' ? hasRia(r.target.data)
-                : r.type === 'childList' && [...r.addedNodes].some(n => hasRia(n.textContent))) {
-                riaAt = Date.now();
-                break;
+            if (r.type === 'characterData') { if (!ownNode(r.target)) scanNotice(r.target.data); }
+            else if (r.type === 'childList' && !ownNode(r.target)) {
+                r.addedNodes.forEach(n => { if (!ownNode(n)) scanNotice(n.textContent); });
             }
         }
         const list = [...changeWaiters];
@@ -652,12 +716,13 @@
         keyEvent('keydown', key);
     }
 
-    // Giữ/nhả R có giới hạn tần suất (mỗi lần đổi là một gói tin gửi lên server)
+    // Giữ/nhả R có giới hạn tần suất (mỗi lần đổi là một gói tin gửi lên server).
+    // Chỉ giới hạn lúc bắt đầu giữ; nhả thì luôn nhả ngay (nhả trễ là đứt dây).
     function reelSwitch() {
         let on = false, at = 0;
         return {
             set(want) {
-                if (want === on || performance.now() - at < 50) return;
+                if (want === on || (want && performance.now() - at < 50)) return;
                 on = want;
                 at = performance.now();
                 want ? downKey('R') : releaseKey('R');
@@ -684,23 +749,129 @@
     }
 
     // ----- Kéo cá kiểu lực căng -----
-    async function playTension() {
+    // Lực căng trên trang là số server gửi về; lệnh nhả R cũng phải mất một vòng mạng mới có hiệu lực.
+    // Vì vậy không nhả theo ngưỡng cố định mà dự đoán lực căng sau "độ trễ" đó: cá tăng căng càng nhanh
+    // (cá hiếm) thì nhả càng sớm. Độ trễ tự đo lại mỗi lần nhả (từ lúc nhả tới lúc lực căng hết tăng).
+    //   limit: không để lực căng dự đoán vượt mức này (đứt ở 100%, thanh đỏ từ 80%)
+    //   tired: như limit nhưng lúc cá đã mệt (tăng chậm, cho cuốn sát hơn)
+    //   hardCap: vượt mức này là nhả, dù đang tăng chậm
+    //   resume: đang nhả mà lực căng giảm xuống mức này thì cuốn lại
+    // Game báo kiểu kéo riêng của con đang cắn câu bằng một dòng chữ; Cá Vương thì luôn kéo thận trọng.
+    const PULL = {
+        thuong:    { limit: 0.86, tired: 0.92, hardCap: 0.82, resume: 0.60 },
+        lao_nhanh: { limit: 0.86, tired: 0.92, hardCap: 0.82, resume: 0.60, label: 'lao nhanh' },
+        lan_sau:   { limit: 0.84, tired: 0.90, hardCap: 0.80, resume: 0.62, label: 'lặn sâu' },
+        quay_manh: { limit: 0.72, tired: 0.84, hardCap: 0.68, resume: 0.45, label: 'quẫy mạnh' },
+        vuong:     { limit: 0.70, tired: 0.82, hardCap: 0.66, resume: 0.42, label: 'Cá Vương' }
+    };
+    const LAG = { min: 0.12, max: 0.8 };
+    let tensionLag = 0.35; // giây; giữ qua các con cá để học dần theo mạng
+    // Cá có thể bất ngờ lao/quẫy lúc đang cuốn: tool chỉ thấy sau một vòng mạng, trong lúc đó lực căng
+    // vẫn tăng. Nên trần lực căng khi cuốn = 1 − "mức vọt" − dư an toàn, với mức vọt = lực căng tăng nhiều
+    // nhất trong một khoảng dài bằng độ trễ (gồm cả cú giật tức thời). Học từ chính con cá và nhớ theo
+    // kiểu kéo cho những con sau.
+    const SURGE_MARGIN = 0.06, CAP_MIN = 0.4;
+    // Hết giờ thì cá cũng thoát (Cá Vương chỉ có khoảng 23 giây): nếu theo đà hiện tại không kéo kịp vào bờ
+    // thì nới trần dần lên tới mức này. Thoát vì hết giờ hay đứt dây đều mất cá, nên cuối giờ chấp nhận rủi ro.
+    const CAP_URGENT = 0.92;
+
+    // Số giây còn lại ở góc khung «Kéo cá» (ví dụ "23s")
+    function tensionTimeLeft(root) {
+        for (const s of root.querySelectorAll('span')) {
+            const m = /^(\d+)\s*s$/.exec(s.textContent.trim());
+            if (m) return +m[1];
+        }
+        return NaN;
+    }
+    const learnedSurge = {}; // kiểu kéo → mức vọt (tỉ lệ 0..1)
+
+    // Gộp các kiểu kéo đang áp dụng: lấy ngưỡng thận trọng nhất
+    function pullProfile(since, king) {
+        const keys = new Set(hints.filter(h => h.at >= since).map(h => h.hint));
+        if (king) keys.add('vuong');
+        const list = [...keys].map(k => PULL[k]).filter(Boolean);
+        if (!list.length) return PULL.thuong;
+        const min = f => Math.min(...list.map(p => p[f]));
+        return {
+            limit: min('limit'), tired: min('tired'), hardCap: min('hardCap'), resume: min('resume'),
+            label: list.map(p => p.label).join(', ')
+        };
+    }
+
+    async function playTension({ since = Date.now(), king = false } = {}) {
         const reel = reelSwitch();
+        const startedAt = performance.now();
+        const samples = [];
         let dir = 0; // -1 = giữ A, 1 = giữ D
         const dirKey = d => (d < 0 ? 'A' : 'D');
+        let last = null, rate = 0;  // rate: lực căng tăng bao nhiêu (tỉ lệ 0..1) mỗi giây
+        let probe = null;           // đo độ trễ: { at, peak, peakAt } kể từ lúc nhả
+        let maxCang = 0;
+        let prof = pullProfile(since, king);
+        let surge = 0;
+        const hist = []; // [{ t, c }] trong một khoảng độ trễ gần nhất
+        let progStart = null;
         try {
             for await (const root of miniFrames(SEL.tension)) {
+                prof = pullProfile(since, king); // gợi ý có thể tới trễ một chút sau khi giật
+                const pkey = prof.label || 'thuong';
                 const vung = +root.dataset.vung || 0;   // 0 bình thường, 1 sắp vùng, 2 đang vùng
                 const ca = +root.dataset.ca || 0;       // 1 lao phải, -1 lao trái
                 const cang = parseFloat(root.querySelector('[data-keo-cang]')?.dataset.keoCang) || 0;
                 const tienDo = parseFloat(root.querySelector('[data-keo-cang-tien-do]')?.dataset.keoCangTienDo) || 0;
                 const tired = vung === 0 && ca === 0 && /mệt/i.test(root.textContent);
+                const now = performance.now();
+                maxCang = Math.max(maxCang, cang);
 
-                // Ngưỡng nhả / giữ lại (có trễ để không bật tắt liên tục). Thanh đỏ từ 0.80.
-                const hi = vung === 1 ? 0.62 : tired ? 0.86 : 0.76;
-                const lo = vung === 1 ? 0.40 : 0.55;
-                if (vung === 2 || cang >= hi) reel.set(false);
-                else if (cang <= lo || (!reel.on && cang < hi - 0.12)) reel.set(true);
+                // Tốc độ tăng: chỉ tính khi số đổi (server gửi số mới), đứng yên lâu thì coi như 0
+                if (!last) last = { cang, t: now };
+                else if (cang !== last.cang) {
+                    const dt = (now - last.t) / 1000;
+                    if (dt > 0.008) rate = rate * 0.4 + ((cang - last.cang) / dt) * 0.6;
+                    last = { cang, t: now };
+                } else if (now - last.t > 300) rate = 0;
+
+                // Đo độ trễ: từ lúc nhả tới đỉnh lực căng
+                if (probe) {
+                    if (cang > probe.peak) { probe.peak = cang; probe.peakAt = now; }
+                    else if (cang < probe.peak - 0.01) {
+                        const measured = (probe.peakAt - probe.at) / 1000 + 0.05;
+                        tensionLag = Math.min(LAG.max, Math.max(LAG.min, tensionLag * 0.6 + measured * 0.4));
+                        probe = null;
+                    } else if (now - probe.at > 1500) probe = null;
+                }
+
+                // Mức vọt: lực căng tăng nhiều nhất trong một khoảng độ trễ (con này hoặc con cùng kiểu trước đó)
+                hist.push({ t: now, c: cang });
+                while (hist.length && now - hist[0].t > tensionLag * 1000) hist.shift();
+                const rise = cang - Math.min(...hist.map(h => h.c));
+                if (rise > surge) surge = rise;
+                const surgeNow = Math.max(surge, learnedSurge[pkey] || 0);
+                const safeCap = Math.max(CAP_MIN, Math.min(prof.hardCap, 1 - surgeNow - SURGE_MARGIN));
+
+                // Đà kéo vào bờ (tính cả lúc nhả) so với thời gian còn lại
+                const left = tensionTimeLeft(root);
+                if (!progStart) progStart = { t: now, p: tienDo };
+                const elapsed = (now - progStart.t) / 1000;
+                const prog = elapsed > 2 ? Math.max(0, (tienDo - progStart.p) / elapsed) : NaN;
+                let urgency = 0;
+                if (Number.isFinite(left) && Number.isFinite(prog) && left > 0) {
+                    // cần đà gấp bao nhiêu lần hiện tại (để dư 15% thời gian)
+                    const need = (1 - tienDo) / Math.max(prog * left * 0.85, 1e-3);
+                    urgency = Math.min(1, Math.max(0, (need - 0.9) * 2));
+                }
+                const cap = safeCap + (Math.max(safeCap, CAP_URGENT) - safeCap) * urgency;
+                const resume = Math.min(prof.resume + (cap - safeCap), cap - 0.15);
+
+                const predicted = cang + Math.max(0, rate) * tensionLag;
+                const limit = Math.min((tired ? prof.tired : prof.limit) + (cap - safeCap), cap + 0.04);
+                // Sắp vùng / đang vùng: nhả hẳn. Còn lại nhả khi lực căng dự đoán chạm ngưỡng.
+                const danger = vung >= 1 || cang >= cap || predicted >= limit;
+                const wasOn = reel.on;
+                if (danger) reel.set(false);
+                else if (!reel.on && cang <= resume && rate <= 0.05) reel.set(true);
+                if (wasOn && !reel.on) probe = { at: now, peak: cang, peakAt: now };
+                if (reel.on) probe = null;
 
                 // Cá lao bên nào thì kéo cần về bên kia
                 const want = ca > 0 ? -1 : ca < 0 ? 1 : 0;
@@ -710,14 +881,25 @@
                     dir = want;
                 }
 
-                hudInfo(`căng ${Math.round(cang * 100)}% · ${vung === 2 ? 'CÁ VÙNG, nhả' : reel.on ? 'cuốn' : 'nhả'}` +
-                    `${dir ? ` · kéo ${dir < 0 ? 'trái (A)' : 'phải (D)'}` : ''} · bờ ${Math.round(tienDo * 100)}%`);
+                const s = samples.at(-1);
+                if (!s || s.c !== cang || s.v !== vung || s.ca !== ca || s.r !== +reel.on) {
+                    samples.push({ t: Math.round(now - startedAt), c: cang, v: vung, ca, r: +reel.on, rate: +rate.toFixed(2) });
+                    if (samples.length > 600) samples.shift();
+                }
+
+                const why = vung === 2 ? 'CÁ VÙNG, nhả' : vung === 1 ? 'sắp vùng, nhả' : reel.on ? 'cuốn' : 'nhả';
+                hudInfo(`${prof.label ? `[${prof.label}] ` : ''}căng ${Math.round(cang * 100)}% (trần ${Math.round(cap * 100)}%${urgency > 0 ? ' · gấp' : ''})${rate > 0.05 ? ` ↑${Math.round(rate * 100)}%/s → ${Math.round(predicted * 100)}%` : ''}` +
+                    ` · ${why}${dir ? ` · kéo ${dir < 0 ? 'trái (A)' : 'phải (D)'}` : ''} · bờ ${Math.round(tienDo * 100)}%${Number.isFinite(left) ? ` · còn ${left}s` : ''}`);
                 await tick(20);
             }
         } finally {
             reel.off();
             if (dir) releaseKey(dirKey(dir));
         }
+        // Nhớ tốc độ vọt cho những con cùng kiểu (nghiêng về con mới, nhưng không quên hẳn con dữ)
+        const pkey = prof.label || 'thuong';
+        if (surge > 0) learnedSurge[pkey] = Math.max(surge, (learnedSurge[pkey] || 0) * 0.85);
+        return { samples, maxCang, lag: +tensionLag.toFixed(2), profile: prof.label || 'thường', surge: +surge.toFixed(2) };
     }
 
     // ----- Kéo cá kiểu thanh dọc -----
@@ -791,16 +973,36 @@
     let lastHookAt = 0;
     async function hookFish() {
         if (Date.now() - lastHookAt < 3000) { await tick(100); return; }
-        // Phản xạ như người; tab bị ẩn thì bấm ngay (setTimeout lúc đó trễ tới ~1 giây, cá thoát)
-        if (!document.hidden) await wait(60 + Math.random() * 120);
+        // Phản xạ như người; tab bị ẩn thì bấm ngay (setTimeout lúc đó trễ tới ~1 giây, cá thoát).
+        // Cá Vương: cả ao cắn cùng lúc, người giật trễ ít nhất mới được bốc → giật ngay.
+        if (!document.hidden && !kingActive()) await wait(60 + Math.random() * 120);
         if (stopped || !qs(SEL.bite)) return;
         lastHookAt = Date.now();
         await pressKey('F');
         await waitFor(() => !qs(SEL.bite), 1500);
     }
 
+    // Kéo cá hỏng: báo lý do và ghi diễn biến lực căng ra Console (F12, lọc "CTL Auto") để chỉnh ngưỡng
+    function reportLoss(kind, miniAt, info) {
+        const LOSS = ['dut_day', 'dut', 'thoat', 'vuong_dut', 'vuong_hut'];
+        const why = lastNotice && lastNotice.at >= miniAt && LOSS.includes(lastNotice.kind) ? lastNotice.label : 'không rõ lý do';
+        toast(`Sổng cá: ${why}`, 'stopped', 3500);
+        if (kind === 'tension' && info) {
+            const end = info.samples.at(-1)?.t || 0;
+            const tail = info.samples.filter(s => s.t >= end - 4000);
+            console.warn(`[CTL Auto] Sổng cá (lực căng): ${why} · căng cao nhất ${Math.round(info.maxCang * 100)}%` +
+                ` · kiểu kéo ${info.profile} · độ trễ đo được ${info.lag}s. 4 giây cuối (t ms, c lực căng, v vùng, ca hướng, r cuốn, rate /s):`);
+            console.table(tail);
+        } else {
+            console.warn(`[CTL Auto] Sổng cá (thanh dọc): ${why}`);
+        }
+    }
+
     async function runAutoFish(plan) {
         riaAt = 0;
+        hints = [];
+        kingUntil = 0;
+        lastNotice = null;
         domWatch.observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true });
         try {
             return await autoFishLoop(plan);
@@ -812,25 +1014,45 @@
 
     async function autoFishLoop(plan) {
         const total = plan.baits > 0 ? plan.baits : Infinity;
-        let casts = 0, caught = 0, castFails = 0, rias = 0;
+        let casts = 0, caught = 0, castFails = 0, rias = 0, lost = 0, kings = 0;
         let needRest = false, waitingSince = 0, castAt = 0;
-        const step = note => hudStep({ note: `${note} · ${caught} cá` });
+        const step = note => hudStep({ note: `${note} · ${caught} cá${kings ? ` · ${kings} lần kéo được Cá Vương` : ''}` });
+        const noticeSince = (t, ...kinds) => lastNotice && lastNotice.at >= t && kinds.includes(lastNotice.kind);
 
+        let shownAt = 0;
         while (!stopped) {
             const st = fishState();
             if (st !== 'waiting') waitingSince = 0;
 
+            // Game báo giật trễ bao nhiêu ms với Cá Vương: hiện lên HUD (không chặn vòng lặp)
+            if (lastNotice && lastNotice.at > shownAt && lastNotice.ms !== undefined) {
+                shownAt = lastNotice.at;
+                const miss = lastNotice.kind === 'vuong_hut';
+                toast(`${miss ? 'Cá Vương thoát' : 'Móc được Cá Vương'} · giật trễ ${lastNotice.ms} ms`, miss ? 'stopped' : 'running', 3000);
+            }
+
             if (st === 'tension' || st === 'bar') {
-                step(st === 'tension' ? 'Kéo cá (lực căng)' : 'Kéo cá (giữ trong vùng)');
-                if (st === 'tension') await playTension();
-                else await playBar();
-                if (await waitFor(() => qs(SEL.caught), 1500)) caught++;
-                needRest = true;
+                const king = kingActive();
+                step(king ? 'Kéo CÁ VƯƠNG' : st === 'tension' ? 'Kéo cá (lực căng)' : 'Kéo cá (giữ trong vùng)');
+                const miniAt = Date.now();
+                const since = Math.min(miniAt, lastHookAt || miniAt) - 500;
+                const info = st === 'tension' ? await playTension({ since, king }) : await playBar();
+                // Cá thường có bảng «khoe»; Cá Vương chỉ báo chữ «Kéo được Cá Vương lên mặt nước»
+                if (await waitFor(() => qs(SEL.caught) || noticeSince(miniAt, 'vuong_ok'), 1500)) {
+                    if (noticeSince(miniAt, 'vuong_ok')) {
+                        kings++;
+                        toast('Kéo được Cá Vương! Chờ cuối đợt xem ai giữ được', 'running', 4000);
+                    } else caught++;
+                } else if (!stopped) {
+                    lost++;
+                    reportLoss(st, miniAt, info);
+                }
+                needRest = !king;
                 continue;
             }
 
             if (st === 'bite') {
-                step('Giật!');
+                step(kingActive() ? 'Giật CÁ VƯƠNG!' : 'Giật!');
                 await hookFish();
                 continue;
             }
@@ -852,9 +1074,11 @@
                 castFails = 0;
                 waitingSince ||= Date.now();
                 const sec = Math.floor((Date.now() - waitingSince) / 1000);
-                step('Chờ cá cắn');
+                const king = kingActive();
+                step(king ? 'Chờ Cá Vương cắn (giật ngay khi phao chìm)' : 'Chờ cá cắn');
                 hudInfo(`${sec} giây`);
-                if (sec > 120) {
+                // Cá Vương cắn sau 30–60 giây và cả ao cùng lúc: không thu câu giữa chừng
+                if (sec > 120 && !king) {
                     // Treo quá lâu: thu câu rồi thả lại
                     qs(SEL.quit)?.click();
                     toast('Chờ quá lâu, thu câu thả lại', 'stopped');
@@ -867,20 +1091,51 @@
 
             // idle: thả câu
             if (casts >= total) break;
-            if (needRest) {
+
+            // Thiên Trì: chỉ thả khi hội cho thả (giờ câu còn mồi, hoặc nút «Thả câu Cá Vương» đang hiện)
+            const pond = pondCastable();
+            if (pond && !pond.ok) {
+                step(pond.why);
+                hudInfo('');
+                needRest = false;
+                castFails = 0;
+                await tick(1000);
+                continue;
+            }
+            if (needRest && !pond?.king) {
                 step('Nghỉ');
                 hudInfo('');
                 await wait(vary(plan.restMs));
                 needRest = false;
                 continue; // kiểm tra lại trạng thái sau khi nghỉ
             }
-            step('Thả câu');
             castAt = Date.now();
-            await pressKey('F');
+            if (pond?.king) {
+                // Đợt Cá Vương: thả ngay, đứng đâu trong ao cũng được
+                step('Thả câu Cá Vương');
+                kingUntil = Date.now() + 120000;
+                qs(SEL.kingCast).click();
+            } else {
+                step('Thả câu');
+                await pressKey('F');
+            }
+            needRest = false;
             casts++;
             updateHud(casts);
             if (!(await waitFor(() => fishState() !== 'idle', 4000))) {
                 casts--;
+                if (pond) {
+                    // Ở Thiên Trì không dừng: có thể vừa hết lượt/đổi pha, chờ rồi thử lại
+                    if (noticeSince(castAt, 'vuong_tre')) {
+                        // Quá muộn cho đợt này: chờ đợt sau, không bấm thả liên tục
+                        step('Không kịp thả đợt này, chờ đợt Cá Vương sau');
+                        await waitFor(() => !qs(SEL.kingCast) || fishState() !== 'idle', 90000);
+                    } else {
+                        needRest = !pond.king;
+                        await tick(1500);
+                    }
+                    continue;
+                }
                 if (++castFails >= 3) {
                     stop('Không thả được câu: hết mồi hoặc chưa đứng sát mép nước («F · Câu cá»)');
                     break;
@@ -888,7 +1143,8 @@
                 needRest = true;
             }
         }
-        return `Xong: thả ${casts} lần, câu được ${caught} con${rias ? `, ${rias} lần cá rỉa mồi` : ''}`;
+        return `Xong: thả ${casts} lần, câu được ${caught} con${kings ? `, kéo được Cá Vương ${kings} lần` : ''}` +
+            `${lost ? `, sổng ${lost} con` : ''}${rias ? `, ${rias} lần cá rỉa mồi` : ''}`;
     }
 
 
