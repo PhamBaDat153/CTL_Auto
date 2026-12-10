@@ -704,7 +704,7 @@
         const end = Date.now() + ms;
         while (!stopped && Date.now() < end) {
             if (fn()) return true;
-            await wait(30);
+            await tick(30); // thức dậy ngay khi giao diện đổi (tab ẩn thì bộ đếm giờ bị hãm)
         }
         return !stopped && fn();
     }
@@ -716,19 +716,55 @@
         keyEvent('keydown', key);
     }
 
-    // Giữ/nhả R có giới hạn tần suất (mỗi lần đổi là một gói tin gửi lên server).
+    // Lệnh qua sự kiện của nút cảm ứng (page_bridge.js). Phím F/R do Phaser xử lý theo khung hình, mà tab bị ẩn
+    // thì Phaser dừng vẽ: phím nằm chờ tới lúc quay lại tab (thả câu không ăn, nhả dây không kịp → đứt).
+    // Sự kiện nút cảm ứng thì game xử lý ngay cả khi tab ẩn.
+    const hasBridge = () => document.documentElement.dataset.ctlAutoBridge === '1';
+    function gameEvent(cmd) {
+        if (!hasBridge()) return false;
+        window.dispatchEvent(new CustomEvent('ctl-auto:game', { detail: cmd }));
+        return true;
+    }
+
+    // Thả câu / tương tác: như chạm nhãn «Câu cá»; chưa có cầu nối (trang mở trước khi cài bản mới) thì bấm F
+    async function interact() {
+        if (!gameEvent('tuong-tac')) await pressKey('F');
+    }
+
+    // Cửa sổ mất focus (chuyển tab / chuyển app): game tự nhả cuốn dây (window 'blur' → rGiu = false, gửi nhả lên server).
+    // Chạy lại các hàm đăng ký ngay SAU khi game xử lý xong sự kiện đó (MessageChannel: không bị hãm như setTimeout).
+    const blurHooks = new Set();
+    window.addEventListener('blur', () => {
+        const ch = new MessageChannel();
+        ch.port1.onmessage = () => blurHooks.forEach(fn => fn());
+        ch.port2.postMessage(0);
+    });
+
+    // Giữ/nhả cuốn dây có giới hạn tần suất (mỗi lần đổi là một gói tin gửi lên server).
     // Chỉ giới hạn lúc bắt đầu giữ; nhả thì luôn nhả ngay (nhả trễ là đứt dây).
+    // Đang giữ thì nhắc lại định kỳ: game có thể tự nhả (mất focus); game tự lọc lệnh trùng nên không tốn gói tin.
     function reelSwitch() {
-        let on = false, at = 0;
+        let on = false, at = 0, sentAt = 0;
+        const send = want => {
+            sentAt = performance.now();
+            if (gameEvent(want ? 'giu:1' : 'giu:0')) return;
+            if (want) { releaseKey('R'); downKey('R'); } else releaseKey('R');
+        };
+        const reassert = () => { if (on) send(true); };
+        blurHooks.add(reassert);
         return {
             set(want) {
-                if (want === on || (want && performance.now() - at < 50)) return;
+                if (want === on) {
+                    if (on && hasBridge() && performance.now() - sentAt > 250) send(true);
+                    return;
+                }
+                if (want && performance.now() - at < 50) return;
                 on = want;
                 at = performance.now();
-                want ? downKey('R') : releaseKey('R');
+                send(want);
             },
             get on() { return on; },
-            off() { on = false; releaseKey('R'); }
+            off() { blurHooks.delete(reassert); on = false; send(false); releaseKey('R'); }
         };
     }
 
@@ -869,7 +905,7 @@
                 const danger = vung >= 1 || cang >= cap || predicted >= limit;
                 const wasOn = reel.on;
                 if (danger) reel.set(false);
-                else if (!reel.on && cang <= resume && rate <= 0.05) reel.set(true);
+                else if (reel.on || (cang <= resume && rate <= 0.05)) reel.set(true); // đang cuốn: set lại để nhắc định kỳ
                 if (wasOn && !reel.on) probe = { at: now, peak: cang, peakAt: now };
                 if (reel.on) probe = null;
 
@@ -1117,7 +1153,7 @@
                 qs(SEL.kingCast).click();
             } else {
                 step('Thả câu');
-                await pressKey('F');
+                await interact();
             }
             needRest = false;
             casts++;
@@ -1134,6 +1170,12 @@
                         needRest = !pond.king;
                         await tick(1500);
                     }
+                    continue;
+                }
+                if (document.hidden && !hasBridge()) {
+                    // Tab ẩn và chưa có cầu nối: phím F nằm chờ Phaser, không phải lỗi. Chờ quay lại tab rồi thả tiếp.
+                    step('Tab đang ẩn: tải lại trang game một lần để tool câu được cả khi ẩn tab');
+                    await waitFor(() => !document.hidden, 3600000);
                     continue;
                 }
                 if (++castFails >= 3) {

@@ -32,7 +32,12 @@ Khi đang chạy, menu tô xanh tính năng đang chạy và có nút dừng nha
     không thu câu giữa chừng, phao chìm là **giật ngay không chờ** (Cá Vương bốc trong nhóm giật trễ ít nhất; tool báo số ms game ghi nhận),
     kéo theo kiểu thận trọng của Cá Vương (khoảng 23 giây), kéo hụt thì chờ đợt sau thả lại. Không kịp thả trong đợt thì chờ đợt sau.
     Cần để bảng hội câu hiện (không bấm ẩn ×) để tool đọc được pha của hội.
-  - Nên để cửa sổ game hiển thị: tab bị ẩn thì Chrome hãm bộ đếm giờ, tool vẫn phản ứng theo thay đổi giao diện nhưng kém mượt hơn.
+  - **Chuyển sang tab khác vẫn câu được.** Thả câu và cuốn dây đi qua đúng sự kiện mà nút cảm ứng của game dùng
+    (`cg:tuong-tac`, `cg:giu-r`, phát từ `page_bridge.js` chạy trong trang). Phím F/R thì không được vì game xử lý
+    chúng theo khung hình, mà tab ẩn là game dừng vẽ. Sau khi cài / cập nhật extension phải **tải lại trang game một lần**.
+    Lúc cửa sổ mất focus game tự nhả cuốn dây; tool gửi lại lệnh cuốn ngay sau đó và nhắc lại định kỳ khi đang cuốn.
+    Kéo cá kiểu thanh dọc vẫn cần tab hiển thị (thanh chỉ cập nhật khi game vẽ).
+    Tab ẩn thì Chrome hãm bộ đếm giờ, nhưng tool phản ứng theo thay đổi giao diện nên vẫn kịp giật.
 - **⌨ Chuỗi thao tác**: chọn cấu hình ở thanh trên cùng; thêm Phím / Chuột / Chờ, sắp xếp bằng ↑ ↓, nhân bản bằng ⧉.
   Bấm vào tiêu đề thẻ để thu gọn. Lặp 1 lần / số lần / vô hạn.
 - **Tùy chọn chung** (cả hai tính năng): dao động thời gian ±%, tự dừng sau N phút.
