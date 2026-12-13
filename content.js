@@ -612,6 +612,12 @@
 
     // Kết quả lượt câu chỉ hiện dưới dạng thông báo chữ (không có data-*), nên bắt chữ mới xuất hiện trên trang.
     const NOTICES = [
+        // Luyện hóa cổ
+        { kind: 'lh_xong', re: /luyện h(?:óa|oá) xong/i, label: 'luyện hóa xong' },
+        { kind: 'lh_chay', re: /ý chí nó còn mạnh\.[^.]*chạy mất/i, label: 'cổ chạy mất' },
+        { kind: 'lh_hong', re: /ý chí nó còn mạnh|con cổ còn cựa|dụ lại lần nữa/i, label: 'cổ chưa chịu, luyện lại' },
+        { kind: 'lh_cn', re: /chân nguyên cạn/i, label: 'hết chân nguyên' },
+        { kind: 'lh_thuong', re: /bị thương, nằm lại/i, label: 'cổ bị thương, phải chờ' },
         // Cá Vương (Thiên Trì): đặt trước để không lẫn với thông báo cá thường
         { kind: 'vuong_ok', re: /kéo được cá vương lên/i, label: 'kéo được Cá Vương' },
         { kind: 'vuong_hut', re: /cá vương vùng thoát khỏi lưỡi câu/i, label: 'giật trễ, Cá Vương thoát' },
@@ -624,6 +630,7 @@
         { hint: 'lao_nhanh', re: /lao rất nhanh/i },
         { hint: 'quay_manh', re: /quẫy dày|giật mạnh/i },
         // Cá thường
+        { kind: 'het_moi', re: /hết mồi giun\. mua|cần hộp mồi giun/i, label: 'hết mồi' },
         { kind: 'ria', re: /rỉa sạch mồi/i, label: 'cá rỉa sạch mồi' },
         { kind: 'dut_day', re: /dây căng quá, phựt|phựt một tiếng/i, label: 'đứt dây vì căng quá' },
         { kind: 'dut', re: /giãy đứt dây/i, label: 'cá giãy đứt dây (cuốn lúc cá vùng)' },
@@ -634,9 +641,16 @@
     let hints = [];        // [{ hint, at }]
     let kingUntil = 0;     // đang trong đợt câu Cá Vương tới lúc này
 
+    // Chữ mới hiện trên trang gần đây (để biết vì sao thả câu không ăn)
+    const recentTexts = [];
     function scanNotice(t) {
         if (!t || t.length > 400) return;
         t = t.normalize('NFC');
+        const short = t.trim().replace(/\s+/g, ' ');
+        if (short.length >= 4 && short.length <= 160 && !/^[\d\s%:.,/·s-]+$/.test(short)) {
+            recentTexts.push({ at: Date.now(), text: short });
+            if (recentTexts.length > 15) recentTexts.shift();
+        }
         const n = NOTICES.find(x => x.re.test(t));
         if (!n) return;
         const at = Date.now();
@@ -646,7 +660,8 @@
             return;
         }
         const ms = /trễ\s*(\d+)\s*ms/i.exec(t);
-        lastNotice = { kind: n.kind, label: n.label, at, ms: ms ? +ms[1] : undefined };
+        const sec = /chờ\s*(\d+)\s*giây/i.exec(t);
+        lastNotice = { kind: n.kind, label: n.label, at, ms: ms ? +ms[1] : undefined, sec: sec ? +sec[1] : undefined };
         if (n.kind === 'ria') riaAt = at;
         if (n.kind.startsWith('vuong_')) kingUntil = Math.max(kingUntil, at + 120000);
     }
@@ -970,12 +985,29 @@
     const ACC_UP = 1.9, ACC_DOWN = 1.5;
     const coast = (v, a) => v <= 0 ? 0 : v / DAMP - (a / (DAMP * DAMP)) * Math.log(1 + DAMP * v / a);
 
-    async function playBar() {
+    // Mặt đồng hồ (luyện hóa): góc quay -120°..120° ứng với 0..1; vùng sáng là một cung có mặt nạ conic-gradient
+    function readDial(root) {
+        let kim = NaN, c = NaN, w = NaN;
+        const deg = t => { const m = /rotate\((-?[\d.]+)deg\)/.exec(t || ''); return m ? (+m[1] + 120) / 240 : NaN; };
+        root.querySelectorAll('img').forEach(img => {
+            if ((img.style.transform || '').includes('87.3%')) kim = deg(img.style.transform);
+        });
+        root.querySelectorAll('div').forEach(d => {
+            const mask = d.style.maskImage || d.style.webkitMaskImage || '';
+            if (!mask.includes('conic')) return;
+            c = deg(d.style.transform);
+            const f = /from\s+(-?[\d.]+)deg/.exec(mask);
+            if (f) w = (-f[1] * 2) / 240;
+        });
+        return { kim, c, w };
+    }
+
+    async function playBar(sel = SEL.bar, reader = readBar, what = 'cá') {
         const reel = reelSwitch();
         let prev = null, v = 0, vc = 0;
         try {
-            for await (const root of miniFrames(SEL.bar)) {
-                const { kim, c, w } = readBar(root);
+            for await (const root of miniFrames(sel)) {
+                const { kim, c, w } = reader(root);
                 if (!Number.isFinite(kim) || !Number.isFinite(c)) { await tick(16); continue; }
                 const now = performance.now();
                 if (prev) {
@@ -995,7 +1027,7 @@
                 reel.set(hold);
 
                 const inside = Math.abs(kim - c) <= (w || 0) / 2;
-                hudInfo(`${inside ? 'trong vùng' : 'lệch'} · cá ${Math.round(c * 100)} · cần ${Math.round(kim * 100)} · ${reel.on ? 'giữ' : 'nhả'}`);
+                hudInfo(`${inside ? 'trong vùng' : 'lệch'} · ${what === 'cá' ? `cá ${Math.round(c * 100)} · cần` : `vùng ${Math.round(c * 100)} · kim`} ${Math.round(kim * 100)} · ${reel.on ? 'giữ' : 'nhả'}`);
                 await tick(16);
             }
         } finally {
@@ -1034,24 +1066,29 @@
         }
     }
 
-    async function runAutoFish(plan) {
-        riaAt = 0;
-        hints = [];
-        kingUntil = 0;
+    // Theo dõi thay đổi giao diện (thông báo + đánh thức tick) trong lúc chạy fn
+    async function withDomWatch(fn) {
         lastNotice = null;
         domWatch.observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true });
         try {
-            return await autoFishLoop(plan);
+            return await fn();
         } finally {
             domWatch.disconnect();
             changeWaiters.forEach(fn => fn());
         }
     }
 
+    async function runAutoFish(plan) {
+        riaAt = 0;
+        hints = [];
+        kingUntil = 0;
+        return withDomWatch(() => autoFishLoop(plan));
+    }
+
     async function autoFishLoop(plan) {
         const total = plan.baits > 0 ? plan.baits : Infinity;
         let casts = 0, caught = 0, castFails = 0, rias = 0, lost = 0, kings = 0;
-        let needRest = false, waitingSince = 0, castAt = 0;
+        let needRest = false, waitingSince = 0, castAt = 0, lastBait = NaN;
         const step = note => hudStep({ note: `${note} · ${caught} cá${kings ? ` · ${kings} lần kéo được Cá Vương` : ''}` });
         const noticeSince = (t, ...kinds) => lastNotice && lastNotice.at >= t && kinds.includes(lastNotice.kind);
 
@@ -1108,6 +1145,9 @@
 
             if (st === 'waiting') {
                 castFails = 0;
+                // «Còn N mồi» (mồi giun). Loại mồi khác hết thì game tự quay về mồi giun nên không tính.
+                const m = /^còn\s*(\d+)\s*mồi/i.exec((qs('[data-cau-ca-moi]')?.textContent || '').trim().normalize('NFC'));
+                if (m) lastBait = +m[1];
                 waitingSince ||= Date.now();
                 const sec = Math.floor((Date.now() - waitingSince) / 1000);
                 const king = kingActive();
@@ -1158,7 +1198,7 @@
             needRest = false;
             casts++;
             updateHud(casts);
-            if (!(await waitFor(() => fishState() !== 'idle', 4000))) {
+            if (!(await waitFor(() => fishState() !== 'idle', 2500))) {
                 casts--;
                 if (pond) {
                     // Ở Thiên Trì không dừng: có thể vừa hết lượt/đổi pha, chờ rồi thử lại
@@ -1178,15 +1218,163 @@
                     await waitFor(() => !document.hidden, 3600000);
                     continue;
                 }
-                if (++castFails >= 3) {
-                    stop('Không thả được câu: hết mồi hoặc chưa đứng sát mép nước («F · Câu cá»)');
-                    break;
-                }
-                needRest = true;
+                castFails++;
+                // Không tự dừng, không chờ: thả hụt thường là tạm thời (NPC / người chơi đi ngang làm F tương tác nhầm,
+                // bảng khác đang mở, mạng chậm…). Thả lại ngay cho tới khi người dùng bấm Dừng.
+                const seen = recentTexts.filter(r => r.at >= castAt - 300).map(r => r.text);
+                console.warn(`[CTL Auto] Thả câu không ăn (lần ${castFails} liên tiếp) · tab ẩn: ${document.hidden}` +
+                    ` · cầu nối: ${hasBridge()} · mồi còn: ${Number.isFinite(lastBait) ? lastBait : '?'} · chữ game hiện lúc đó:`, seen);
+                step(`Thả câu không ăn (lần ${castFails}), thả lại ngay`);
+                const outOfBait = noticeSince(castAt - 500, 'het_moi') || lastBait === 0;
+                hudInfo(outOfBait ? 'có vẻ hết mồi: mua thêm hoặc bấm Dừng'
+                    : seen.length ? `game báo: «${seen.at(-1).slice(0, 60)}»` : 'có thể NPC/người đi ngang, chờ rồi thử lại');
+                needRest = false;
             }
         }
         return `Xong: thả ${casts} lần, câu được ${caught} con${kings ? `, kéo được Cá Vương ${kings} lần` : ''}` +
             `${lost ? `, sổng ${lost} con` : ''}${rias ? `, ${rias} lần cá rỉa mồi` : ''}`;
+    }
+
+
+    // ==============================
+    // LUYỆN HÓA CỔ TỰ ĐỘNG
+    // ==============================
+    // Bảng Cổ (phím V) có nút «Luyện hóa» trên mỗi thẻ cổ chưa luyện: button[data-co-luyen-nhanh=uid].
+    // Bấm vào là vào mini-game giữ kim trong vùng sáng (giữ R đẩy kim lên, thả ra kim rơi), kiểu thanh dọc
+    // [data-mini="luyen_hoa"] hoặc mặt đồng hồ [data-mini="luyen_hoa_dong_ho"]. Xong mini, game tự mở lại bảng Cổ.
+    const SEL_LH = {
+        panel: '[data-testid="bang-co"]',
+        tabCo: 'button[data-co-the="co"]',
+        quick: 'button[data-co-luyen-nhanh]',
+        bar: '[data-mini="luyen_hoa"]',
+        dial: '[data-mini="luyen_hoa_dong_ho"]'
+    };
+    const LH_RESULTS = ['lh_xong', 'lh_hong', 'lh_chay', 'lh_cn', 'lh_thuong'];
+
+    async function runAutoRefine(plan) {
+        return withDomWatch(() => autoRefineLoop(plan));
+    }
+
+    async function autoRefineLoop(plan) {
+        const total = plan.count > 0 ? plan.count : Infinity;
+        let done = 0, fails = 0, lost = 0, cnStops = 0, panelTries = 0;
+        const tries = new Map();     // uid → số lần hỏng liên tiếp
+        const skip = new Set();      // con hỏng quá nhiều lần: bỏ qua lượt này
+        const restUntil = new Map(); // uid → lúc hết bị thương
+        let lastUid = null;
+        const step = note => hudStep({ note: `${note} · xong ${done} con` });
+        const resultSince = t => (lastNotice && lastNotice.at >= t && LH_RESULTS.includes(lastNotice.kind) ? lastNotice : null);
+
+        const pick = () => {
+            const now = Date.now();
+            return [...document.querySelectorAll(SEL_LH.quick)].find(b => {
+                const uid = b.dataset.coLuyenNhanh;
+                return !b.disabled && !skip.has(uid) && !(restUntil.get(uid) > now);
+            });
+        };
+
+        while (!stopped && done < total) {
+            // Đang trong mini-game
+            const mini = qs(SEL_LH.dial) ? SEL_LH.dial : qs(SEL_LH.bar) ? SEL_LH.bar : null;
+            if (mini) {
+                step('Luyện hóa: giữ kim trong vùng sáng');
+                const at = Date.now();
+                await playBar(mini, mini === SEL_LH.dial ? readDial : readBar, 'kim');
+                const r = (await waitFor(() => resultSince(at), 3000)) ? resultSince(at) : null;
+                const uid = lastUid;
+                if (r?.kind === 'lh_xong') {
+                    done++;
+                    tries.delete(uid);
+                    updateHud(done);
+                } else if (r?.kind === 'lh_chay') {
+                    lost++;
+                    toast('Cổ chạy mất', 'stopped', 2500);
+                } else if (r?.kind === 'lh_cn') {
+                    cnStops++;
+                    await recoverCn(plan, step);
+                } else if (r?.kind === 'lh_thuong') {
+                    if (uid) restUntil.set(uid, Date.now() + ((r.sec || 30) + 1) * 1000);
+                } else if (!stopped) {
+                    fails++;
+                    const n = (tries.get(uid) || 0) + 1;
+                    tries.set(uid, n);
+                    if (uid && n >= plan.maxTries) {
+                        skip.add(uid);
+                        toast(`Luyện hỏng ${n} lần liền, tạm bỏ qua con này`, 'stopped', 3000);
+                    }
+                }
+                continue;
+            }
+
+            // Chọn con tiếp theo trong bảng Cổ
+            let btn = pick();
+            if (!btn) {
+                // Game tự mở lại bảng Cổ sau mỗi lượt luyện: chờ một chút
+                if (await waitFor(() => pick() || qs(SEL_LH.bar) || qs(SEL_LH.dial), qs(SEL_LH.panel) ? 1500 : 3000)) continue;
+                if (!qs(SEL_LH.panel)) {
+                    if (++panelTries > 2) {
+                        stop('Mở bảng Cổ (phím V) rồi bấm Bắt đầu');
+                        break;
+                    }
+                    step('Mở bảng Cổ');
+                    await pressKey('V');
+                    await waitFor(() => qs(SEL_LH.panel), 2000);
+                    continue;
+                }
+                const tab = qs(SEL_LH.tabCo);
+                if (tab && tab.getAttribute('aria-selected') !== 'true') {
+                    tab.click();
+                    await waitFor(() => pick(), 1500);
+                    continue;
+                }
+                // Còn con đang bị thương: chờ con sớm nhất
+                const soonest = Math.min(...[...restUntil.values()].filter(t => t > Date.now()));
+                if (Number.isFinite(soonest)) {
+                    step('Cổ bị thương, chờ hồi');
+                    hudInfo(`${Math.ceil((soonest - Date.now()) / 1000)} giây`);
+                    await wait(Math.min(1000, soonest - Date.now()));
+                    continue;
+                }
+                break; // hết cổ chưa luyện hóa
+            }
+            panelTries = 0;
+
+            lastUid = btn.dataset.coLuyenNhanh;
+            step('Bấm Luyện hóa');
+            hudInfo('');
+            const at = Date.now();
+            btn.click();
+            // Vào mini-game, hoặc game báo lý do không vào được
+            await waitFor(() => qs(SEL_LH.bar) || qs(SEL_LH.dial) || resultSince(at), 4000);
+            const r = resultSince(at);
+            if (r?.kind === 'lh_cn') { cnStops++; await recoverCn(plan, step); }
+            else if (r?.kind === 'lh_thuong') restUntil.set(lastUid, Date.now() + ((r.sec || 30) + 1) * 1000);
+            else if (!r && !qs(SEL_LH.bar) && !qs(SEL_LH.dial) && !stopped) {
+                // Bấm mà game không phản hồi (đang làm việc khác…): tính là một lần hỏng để không kẹt mãi một con
+                const n = (tries.get(lastUid) || 0) + 1;
+                tries.set(lastUid, n);
+                if (n >= plan.maxTries) skip.add(lastUid);
+            }
+        }
+
+        const left = document.querySelectorAll(SEL_LH.quick).length;
+        return `Xong: luyện hóa ${done} con` +
+            `${fails ? `, hỏng ${fails} lần` : ''}${lost ? `, ${lost} con chạy mất` : ''}` +
+            `${cnStops ? `, ${cnStops} lần hết chân nguyên` : ''}${skip.size ? `, bỏ qua ${skip.size} con khó` : ''}` +
+            `${left && done >= total ? `, còn ${left} con chưa luyện` : ''}`;
+    }
+
+    // Hết chân nguyên: ngồi điều tức (X) một lúc rồi đứng dậy luyện tiếp
+    async function recoverCn(plan, step) {
+        toast('Hết chân nguyên: ngồi điều tức rồi luyện tiếp', 'stopped', 3000);
+        step('Ngồi điều tức hồi chân nguyên');
+        await pressKey('X');
+        const end = Date.now() + plan.cnWaitMs;
+        while (!stopped && Date.now() < end) {
+            hudInfo(`còn ${Math.ceil((end - Date.now()) / 1000)} giây`);
+            await wait(Math.min(1000, end - Date.now()));
+        }
+        if (!stopped) await pressKey('X');
     }
 
 
@@ -1256,7 +1444,7 @@
     async function run(rawConfig) {
         if (!stopped) return;
         const plan = buildPlan(rawConfig);
-        if (!plan.auto && !plan.actions.length) {
+        if (!plan.auto && !plan.refine && !plan.actions.length) {
             toast('Chưa có thao tác nào', 'stopped');
             return;
         }
@@ -1266,7 +1454,8 @@
         chrome.storage.local.set({ runStatus: 'running' });
 
         const startedAt = Date.now();
-        const total = plan.auto ? (plan.baits > 0 ? plan.baits : Infinity)
+        const total = plan.refine ? (plan.count > 0 ? plan.count : Infinity)
+            : plan.auto ? (plan.baits > 0 ? plan.baits : Infinity)
             : plan.loopMode === 'infinite' ? Infinity
             : plan.loopMode === 'count' ? plan.loopCount : 1;
 
@@ -1279,7 +1468,10 @@
 
         let doneText = '';
         try {
-            if (plan.auto) {
+            if (plan.refine) {
+                updateHud(0);
+                doneText = await runAutoRefine(plan);
+            } else if (plan.auto) {
                 updateHud(0);
                 doneText = await runAutoFish(plan);
             } else {

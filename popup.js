@@ -70,10 +70,11 @@ function renderProfiles() {
 
 const VIEWS = {
     fishing: { title: '🎣 Câu cá tự động', sub: 'Tự thả · giật · kéo cá' },
+    refine: { title: '🔥 Luyện hóa cổ', sub: 'Tự bấm luyện hóa · giữ kim trong vùng sáng' },
     macro: { title: '⌨ Chuỗi thao tác', sub: 'Nhấn phím / click theo hẹn giờ' }
 };
 
-let view = 'home'; // 'home' | 'macro' | 'fishing'
+let view = 'home'; // 'home' | 'macro' | 'fishing' | 'refine'
 let runStatus = 'ready';
 
 function renderView() {
@@ -86,6 +87,7 @@ function renderView() {
     $('#profile-bar').hidden = view !== 'macro';
     $('#pane-macro').hidden = view !== 'macro';
     $('#pane-fishing').hidden = view !== 'fishing';
+    $('#pane-refine').hidden = view !== 'refine';
     if (home) renderHome();
 }
 
@@ -96,6 +98,9 @@ function renderHome() {
     const baits = f.fishLoop === 'infinite' ? 'Vô hạn' : `${f.baits} lượt`;
     $('#home-fishing-sub').textContent = running && c.mode === 'fishing'
         ? 'Đang chạy…' : `${baits} · nghỉ ${f.restWait || 0} giây`;
+    const r = c.refine;
+    $('#home-refine-sub').textContent = running && c.mode === 'refine'
+        ? 'Đang chạy…' : r.refineLoop === 'count' ? `Luyện ${r.count} con` : 'Luyện hết các con chưa luyện hóa';
     $('#home-macro-sub').textContent = running && c.mode === 'macro'
         ? 'Đang chạy…' : `${active().name} · ${c.actions.length} thao tác`;
     $$('.feature').forEach(b => b.classList.toggle('running', running && c.mode === b.dataset.open));
@@ -125,6 +130,7 @@ function renderAll() {
     renderActions();
     renderLoop();
     renderFishing();
+    renderRefine();
     renderCommon();
 }
 
@@ -356,8 +362,8 @@ function renderFishing() {
     $$('#fish-loop button').forEach(b => b.classList.toggle('on', b.dataset.v === f.fishLoop));
     $('#fish-count-wrap').hidden = infinite;
     $('#fish-loop-hint').textContent = infinite
-        ? 'Câu liên tục tới khi bấm Dừng / Esc, hoặc hết mồi thì tự dừng.'
-        : `Dừng sau ${f.baits} lượt (hết mồi sớm hơn thì tự dừng).`;
+        ? 'Câu liên tục tới khi bấm Dừng / Esc.'
+        : `Dừng sau ${f.baits} lượt.`;
 }
 
 $('#fish-loop').onclick = e => {
@@ -373,7 +379,36 @@ $('#pane-fishing').addEventListener('input', e => {
     if (!k) return;
     const min = k === 'baits' ? 1 : 0;
     cfg().fishing[k] = Math.max(min, +e.target.value || 0);
-    if (k === 'baits') $('#fish-loop-hint').textContent = `Dừng sau ${cfg().fishing.baits} lượt (hết mồi sớm hơn thì tự dừng).`;
+    if (k === 'baits') $('#fish-loop-hint').textContent = `Dừng sau ${cfg().fishing.baits} lượt.`;
+    persist();
+});
+
+
+// Luyện hóa cổ: số con, số lần hỏng cho phép, thời gian điều tức
+function renderRefine() {
+    const r = cfg().refine;
+    $$('[data-r]').forEach(el => { el.value = r[el.dataset.r] ?? ''; });
+    $$('#refine-loop button').forEach(b => b.classList.toggle('on', b.dataset.v === r.refineLoop));
+    $('#refine-count-wrap').hidden = r.refineLoop !== 'count';
+    $('#refine-loop-hint').textContent = r.refineLoop === 'count'
+        ? `Dừng sau khi luyện hóa xong ${r.count} con (hoặc hết con chưa luyện).`
+        : 'Luyện lần lượt tới khi hết con chưa luyện hóa trong bảng Cổ.';
+}
+
+$('#refine-loop').onclick = e => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    cfg().refine.refineLoop = b.dataset.v;
+    renderRefine();
+    persist();
+};
+
+$('#pane-refine').addEventListener('input', e => {
+    const k = e.target.dataset.r;
+    if (!k) return;
+    const min = k === 'cnWait' ? 5 : 1;
+    cfg().refine[k] = Math.max(min, +e.target.value || 0);
+    if (k === 'count') renderRefine();
     persist();
 });
 
@@ -503,7 +538,7 @@ async function sendToTab(message) {
 
 function validate() {
     const c = cfg();
-    if (c.mode === 'fishing') return ''; // câu cá tự động: không cần cấu hình gì
+    if (c.mode === 'fishing' || c.mode === 'refine') return ''; // chạy tự động: không cần cấu hình gì
     if (!c.actions.length) return 'Chưa có thao tác nào.';
     const bad = c.actions.findIndex(a => a.type === 'mouse' && !a.x && !a.y);
     if (bad >= 0) return `Thao tác ${bad + 1} chưa chọn tọa độ.`;

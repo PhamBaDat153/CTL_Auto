@@ -51,8 +51,15 @@
         baits: 30               // số lần thả câu, 0 = vô hạn
     };
 
+    const DEFAULT_REFINE = {
+        refineLoop: 'all',      // 'all' = luyện hết cổ chưa luyện hóa | 'count' = luyện `count` con
+        count: 5,
+        maxTries: 5,            // luyện hỏng liên tiếp quá số lần này thì tạm bỏ qua con đó
+        cnWait: 60              // hết chân nguyên: ngồi điều tức bao nhiêu giây rồi luyện tiếp
+    };
+
     const DEFAULT_CONFIG = {
-        mode: 'macro',          // 'macro' | 'fishing'
+        mode: 'macro',          // 'macro' | 'fishing' | 'refine'
         actions: [
             { type: 'key', key: 'F', mode: 'press', hold: 1, holdUnit: 's', delay: 500, delayUnit: 'ms' }
         ],
@@ -60,7 +67,8 @@
         loopCount: 10,
         jitter: 0,              // % dao động ngẫu nhiên thời gian chờ
         stopAfter: 0,           // phút, 0 = không giới hạn
-        fishing: { ...DEFAULT_FISHING }
+        fishing: { ...DEFAULT_FISHING },
+        refine: { ...DEFAULT_REFINE }
     };
 
     const UNIT_MS = { ms: 1, s: 1000, m: 60000 };
@@ -97,11 +105,14 @@
         for (const list of [fishing.reelConds, fishing.recastConds]) {
             list.forEach(cd => { if (cd && cd.method === 'ocr') cd.method = 'text'; });
         }
+        const refine = { ...DEFAULT_REFINE, ...(c.refine || {}) };
+        if (refine.refineLoop !== 'count') refine.refineLoop = 'all';
         return {
             ...DEFAULT_CONFIG,
             ...c,
             actions: Array.isArray(c.actions) ? c.actions : [],
-            fishing
+            fishing,
+            refine
         };
     }
 
@@ -112,6 +123,19 @@
             jitter: Math.min(50, Math.max(0, +c.jitter || 0)),
             stopAfterMs: toMs(c.stopAfter, 'm')
         };
+
+        if (c.mode === 'refine') {
+            const r = c.refine;
+            return {
+                ...base,
+                label: 'Luyện hóa cổ',
+                refine: true,
+                actions: [],
+                count: r.refineLoop === 'count' ? Math.max(1, +r.count || 1) : 0, // 0 = tất cả
+                maxTries: Math.max(1, +r.maxTries || 1),
+                cnWaitMs: toMs(Math.max(5, +r.cnWait || 0), 's')
+            };
+        }
 
         if (c.mode !== 'fishing') {
             return {
@@ -209,5 +233,5 @@
         .replace(/đ/g, 'd').replace(/Đ/g, 'D')
         .toLowerCase().replace(/\s+/g, ' ').trim();
 
-    globalThis.CTL = { DEFAULT_CONFIG, DEFAULT_FISHING, normalize, buildPlan, toMs, escapeHtml, foldText };
+    globalThis.CTL = { DEFAULT_CONFIG, DEFAULT_FISHING, DEFAULT_REFINE, normalize, buildPlan, toMs, escapeHtml, foldText };
 })();

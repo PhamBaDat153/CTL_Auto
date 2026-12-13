@@ -30,6 +30,15 @@
         <span class="f-go">›</span>
     </button>
 
+    <button class="feature" data-open="refine">
+        <span class="f-icon">🔥</span>
+        <span class="f-text">
+            <b>Luyện hóa cổ</b>
+            <span class="f-sub" id="home-refine-sub">Tự luyện lần lượt các con chưa luyện hóa</span>
+        </span>
+        <span class="f-go">›</span>
+    </button>
+
     <button class="feature" data-open="macro">
         <span class="f-icon">⌨</span>
         <span class="f-text">
@@ -102,7 +111,7 @@
                     <li><b>Thả câu</b> bằng phím F.</li>
                     <li><b>Giật</b> khi phao chìm hẳn, bỏ qua lúc cá mới mổ thử.</li>
                     <li><b>Kéo cá</b>: giữ R để cuốn, nhả khi dây căng hoặc cá vùng; cá lao bên nào thì kéo A / D về bên kia.</li>
-                    <li><b>Lặp lại</b>; hết mồi hoặc đứng sai chỗ thì tự dừng và báo.</li>
+                    <li><b>Lặp lại</b>; thả hụt thì thả lại ngay, không tự dừng (bấm Dừng / Esc để dừng).</li>
                 </ol>
             </div>
 
@@ -120,6 +129,39 @@
             </div>
 
             <p class="tiny">Giữ cửa sổ game hiển thị trên màn hình để tool phản ứng nhanh nhất.</p>
+        </section>
+
+        <!-- ---------- LUYỆN HÓA CỔ ---------- -->
+        <section id="pane-refine" class="pane" hidden>
+            <p class="note">
+                Mở <b>bảng Cổ</b> (phím <b>V</b>), để cửa sổ game hiển thị, rồi bấm <b>Bắt đầu</b>.
+            </p>
+
+            <div class="group">
+                <div class="group-title">Tool tự làm</div>
+                <ol class="auto-steps">
+                    <li><b>Bấm Luyện hóa</b> trên từng con chưa luyện hóa trong bảng Cổ.</li>
+                    <li><b>Giữ kim trong vùng sáng</b>: giữ / nhả R theo quán tính của kim (thanh dọc hoặc mặt đồng hồ).</li>
+                    <li>Cổ chưa chịu thì <b>luyện lại</b>; bị thương thì luyện con khác rồi quay lại sau.</li>
+                    <li>Hết chân nguyên thì <b>ngồi điều tức</b> (X) một lúc rồi luyện tiếp.</li>
+                </ol>
+            </div>
+
+            <div class="group">
+                <div class="group-title">Luyện bao nhiêu con</div>
+                <div class="seg" id="refine-loop">
+                    <button data-v="all">Tất cả</button>
+                    <button data-v="count">Số con</button>
+                </div>
+                <div class="row">
+                    <label id="refine-count-wrap">Số con <input data-r="count" type="number" min="1"></label>
+                    <label>Hỏng liền bao nhiêu lần thì bỏ qua con đó <input data-r="maxTries" type="number" min="1"></label>
+                </div>
+                <div class="row">
+                    <label>Hết chân nguyên: ngồi điều tức (giây) <input data-r="cnWait" type="number" min="5" step="5"></label>
+                </div>
+                <p class="tiny loop-hint" id="refine-loop-hint"></p>
+            </div>
         </section>
 
         <details class="group advanced">
