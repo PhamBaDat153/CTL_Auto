@@ -2,7 +2,7 @@
 // POPUP - CTL AUTO
 // ==============================
 
-const { DEFAULT_CONFIG, normalize, escapeHtml: esc } = globalThis.CTL;
+const { DEFAULT_CONFIG, BACH_VUONG, CHUYEN, normalize, buildPlan, escapeHtml: esc } = globalThis.CTL;
 
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -70,11 +70,12 @@ function renderProfiles() {
 
 const VIEWS = {
     fishing: { title: '🎣 Câu cá tự động', sub: 'Tự thả · giật · kéo cá' },
-    refine: { title: '🔥 Luyện hóa cổ', sub: 'Tự bấm luyện hóa · giữ kim trong vùng sáng' },
+    boss: { title: '🔔 Thông báo boss', sub: 'Boss sắp ra thì kêu chuông · chạy ngầm' },
+    refine: { title: '🔥 Luyện hóa cổ', sub: 'Tự luyện · giữ kim trong vùng sáng' },
     macro: { title: '⌨ Chuỗi thao tác', sub: 'Nhấn phím / click theo hẹn giờ' }
 };
 
-let view = 'home'; // 'home' | 'macro' | 'fishing' | 'refine'
+let view = 'home'; // 'home' | 'macro' | 'fishing' | 'refine' | 'boss'
 let runStatus = 'ready';
 
 function renderView() {
@@ -83,11 +84,18 @@ function renderView() {
     $('#view-feature').hidden = home;
     $('#back').hidden = home;
     $('#view-title').textContent = home ? 'Cổ Tiên Lộ Auto' : VIEWS[view].title;
-    $('#view-sub').textContent = home ? '` : chạy/dừng · Esc: dừng' : VIEWS[view].sub;
-    $('#profile-bar').hidden = view !== 'macro';
+    $('#view-sub').textContent = home ? '' : VIEWS[view].sub;
     $('#pane-macro').hidden = view !== 'macro';
     $('#pane-fishing').hidden = view !== 'fishing';
     $('#pane-refine').hidden = view !== 'refine';
+    $('#pane-boss').hidden = view !== 'boss';
+    // Thông báo boss: nút chạy/dừng là bật/tắt canh ngầm
+    $('#start').textContent = view === 'boss' ? '▶ Bật canh ngầm' : '▶ Bắt đầu';
+    $('#stop').textContent = view === 'boss' ? '■ Tắt canh' : '■ Dừng';
+    $('#key-hint').innerHTML = view === 'boss'
+        ? 'Canh boss chỉ bật / tắt bằng nút, phím <kbd>~`</kbd> không dùng cho canh boss'
+        : 'Trên trang game: <kbd>~`</kbd> chạy / dừng tính năng này';
+    if (view === 'boss') renderBoss();
     if (home) renderHome();
 }
 
@@ -97,26 +105,27 @@ function renderHome() {
     const running = runStatus === 'running';
     const baits = f.fishLoop === 'infinite' ? 'Vô hạn' : `${f.baits} lượt`;
     $('#home-fishing-sub').textContent = running && c.mode === 'fishing'
-        ? 'Đang chạy…' : `${baits} · nghỉ ${f.restWait || 0} giây`;
-    const r = c.refine;
+        ? 'Đang chạy…' : `Tự thả, giật, kéo cá · ${baits}`;
     $('#home-refine-sub').textContent = running && c.mode === 'refine'
-        ? 'Đang chạy…' : r.refineLoop === 'count' ? `Luyện ${r.count} con` : 'Luyện hết các con chưa luyện hóa';
+        ? 'Đang chạy…' : 'Bấm là chạy · luyện liên tục tới khi dừng';
+    $('#home-boss-sub').textContent = bossOn.on ? `Đang canh ngầm: ${bossOn.label}` : bossLabel(c.boss);
     $('#home-macro-sub').textContent = running && c.mode === 'macro'
         ? 'Đang chạy…' : `${active().name} · ${c.actions.length} thao tác`;
-    $$('.feature').forEach(b => b.classList.toggle('running', running && c.mode === b.dataset.open));
+    $$('.feature').forEach(b => b.classList.toggle('running',
+        b.dataset.open === 'boss' ? bossOn.on : running && c.mode === b.dataset.open));
     $('#home-stop').hidden = !running;
 }
 
 function openView(mode) {
     view = mode;
     showMessage('');
-    if (mode !== 'home') {
+    if (mode !== 'home' && mode !== 'boss') { // canh boss chạy ngầm riêng, không phải tính năng của phím `
         cfg().mode = mode; // phím ` trên trang chạy tính năng mở gần nhất
         if (mode === 'fishing') cfg().fishing.fishMode = 'auto';
         persist();
     }
     renderView();
-    $('#view-feature main').scrollTop = 0;
+    $('#feature-main').scrollTop = 0;
 }
 
 $$('[data-open]').forEach(b => b.onclick = () => openView(b.dataset.open));
@@ -130,8 +139,7 @@ function renderAll() {
     renderActions();
     renderLoop();
     renderFishing();
-    renderRefine();
-    renderCommon();
+    renderBoss();
 }
 
 
@@ -313,7 +321,7 @@ $$('[data-add]').forEach(b => b.onclick = () => {
     cfg().actions.push(NEW_ACTION[b.dataset.add]());
     renderActions();
     persist();
-    $('main').scrollTo({ top: $('#actions').scrollHeight, behavior: 'smooth' });
+    $('#feature-main').scrollTo({ top: $('#feature-main').scrollHeight, behavior: 'smooth' });
 });
 
 $('#toggle-all').onclick = () => {
@@ -362,7 +370,7 @@ function renderFishing() {
     $$('#fish-loop button').forEach(b => b.classList.toggle('on', b.dataset.v === f.fishLoop));
     $('#fish-count-wrap').hidden = infinite;
     $('#fish-loop-hint').textContent = infinite
-        ? 'Câu liên tục tới khi bấm Dừng / Esc.'
+        ? 'Câu liên tục tới khi bấm Dừng / phím ~`.'
         : `Dừng sau ${f.baits} lượt.`;
 }
 
@@ -379,52 +387,141 @@ $('#pane-fishing').addEventListener('input', e => {
     if (!k) return;
     const min = k === 'baits' ? 1 : 0;
     cfg().fishing[k] = Math.max(min, +e.target.value || 0);
+    if (k === 'reelWait') cfg().fishing[k] = Math.min(5, cfg().fishing[k]); // tối đa 5 giây
     if (k === 'baits') $('#fish-loop-hint').textContent = `Dừng sau ${cfg().fishing.baits} lượt.`;
     persist();
 });
 
 
-// Luyện hóa cổ: số con, số lần hỏng cho phép, thời gian điều tức
-function renderRefine() {
-    const r = cfg().refine;
-    $$('[data-r]').forEach(el => { el.value = r[el.dataset.r] ?? ''; });
-    $$('#refine-loop button').forEach(b => b.classList.toggle('on', b.dataset.v === r.refineLoop));
-    $('#refine-count-wrap').hidden = r.refineLoop !== 'count';
-    $('#refine-loop-hint').textContent = r.refineLoop === 'count'
-        ? `Dừng sau khi luyện hóa xong ${r.count} con (hoặc hết con chưa luyện).`
-        : 'Luyện lần lượt tới khi hết con chưa luyện hóa trong bảng Cổ.';
+// Bảng cá câu được (content.js ghi vào chrome.storage.local.fishLog)
+const FISH_CO = {
+    huyen_thoai: 'Huyền thoại', hiem: 'Hiếm', vua: 'Cá lớn', nho: 'Thường',
+    bat_ngo: 'Bất ngờ', rac: 'Đồ vớt', vuong: 'Cá Vương'
+};
+const FISH_ORDER = ['vuong', 'huyen_thoai', 'hiem', 'vua', 'bat_ngo', 'nho', 'rac'];
+
+function renderFishLog(list = []) {
+    const today = new Date().toDateString();
+    $('#fish-total').textContent = list.length ? `${list.length} con` : '';
+    $('#fish-clear').hidden = !list.length;
+    $('#fish-empty').hidden = list.length > 0;
+    const by = {};
+    list.forEach(e => { by[e.co] = (by[e.co] || 0) + 1; });
+    $('#fish-sum').innerHTML = FISH_ORDER.filter(k => by[k])
+        .map(k => `<span class="co-${k}">${FISH_CO[k]}<b>${by[k]}</b></span>`).join('');
+    $('#fish-rows').innerHTML = list.slice(0, 100).map(e => {
+        const d = new Date(e.at);
+        const time = new Date(e.at).toDateString() === today
+            ? d.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })
+            : d.toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit' });
+        const co = FISH_CO[e.co] ? e.co : 'nho';
+        return `<tr><td>${esc(time)}</td><td class="co-${co}">${esc(e.ten)}${e.kyLuc ? ' ★' : ''}</td>` +
+            `<td class="co-${co}">${FISH_CO[co]}</td><td>${e.dai ? `${esc(e.dai)} cm` : ''}</td></tr>`;
+    }).join('');
 }
 
-$('#refine-loop').onclick = e => {
-    const b = e.target.closest('button');
-    if (!b) return;
-    cfg().refine.refineLoop = b.dataset.v;
-    renderRefine();
-    persist();
+$('#fish-clear').onclick = async () => {
+    if (!confirm('Xóa toàn bộ bảng cá câu được? Không hoàn tác được.')) return;
+    await chrome.storage.local.set({ fishLog: [] });
+    renderFishLog([]);
 };
 
-$('#pane-refine').addEventListener('input', e => {
-    const k = e.target.dataset.r;
-    if (!k) return;
-    const min = k === 'cnWait' ? 5 : 1;
-    cfg().refine[k] = Math.max(min, +e.target.value || 0);
-    if (k === 'count') renderRefine();
-    persist();
-});
+chrome.storage.local.get('fishLog', r => renderFishLog(Array.isArray(r.fishLog) ? r.fishLog : []));
 
 
-// ==============================
-// COMMON OPTIONS
-// ==============================
+// Luyện hóa cổ: bấm là chạy vô hạn, không có cài đặt
 
-function renderCommon() {
-    $$('[data-c]').forEach(el => { el.value = cfg()[el.dataset.c] ?? 0; });
+
+// Thông báo boss: tick nhiều mục; «★ Bất kỳ» = mọi đầu đàn của chuyển đó; thêm boss khác bằng ô tự nhập
+$('#boss-list').innerHTML = CHUYEN.map((ch, i) => `
+    <div class="boss-group">
+        <div class="boss-group-head">
+            <b>Đầu đàn ${esc(ch)}</b>
+            <label class="chip any" data-id="any_${i + 1}"><input type="checkbox">★ Bất kỳ</label>
+        </div>
+        <div class="chips">${BACH_VUONG.filter(x => x.chuyen === ch).map(x => `
+            <label class="chip" data-id="${esc(x.id)}" data-any="any_${i + 1}" title="${esc(x.boss)} · ${esc(x.map)}">
+                <input type="checkbox">${esc(x.boss)} <small>${esc(x.map)}</small>
+            </label>`).join('')}
+        </div>
+    </div>`).join('');
+
+let bossOn = { on: false, label: '' }; // trạng thái canh ngầm ở tab đang mở
+
+const bossPlan = (b = cfg().boss) => buildPlan({ mode: 'boss', boss: b });
+
+function bossLabel(b) {
+    const label = bossPlan(b).watchLabel;
+    return label ? `Chờ ${label}` : 'Boss sắp ra thì kêu chuông, đưa tab game lên';
 }
 
-$$('[data-c]').forEach(el => el.oninput = () => {
-    cfg()[el.dataset.c] = Math.max(0, +el.value || 0);
+const validateBoss = () => bossPlan().rules.length ? '' : 'Chọn ít nhất một boss cần đón.';
+
+function renderBoss() {
+    const b = cfg().boss;
+    const picks = new Set(b.picks);
+    $$('#boss-list .chip').forEach(el => {
+        const covered = !!el.dataset.any && picks.has(el.dataset.any); // đã nằm trong «Bất kỳ»
+        const on = picks.has(el.dataset.id) || covered;
+        el.classList.toggle('on', on);
+        el.classList.toggle('covered', covered);
+        el.querySelector('input').checked = on;
+    });
+    $$('[data-b]').forEach(el => { if (document.activeElement !== el) el.value = b[el.dataset.b] ?? ''; });
+    if (String(b.bosses || '').trim()) $('#boss-custom').open = true;
+    const n = picks.size + (String(b.bosses || '').trim() ? 1 : 0);
+    $('#boss-count').textContent = n ? `${n} mục` : '';
+    $('#boss-clear').hidden = !picks.size;
+    const st = $('#boss-status');
+    st.textContent = bossOn.on ? `● Đang canh: ${bossOn.label}` : '○ Chưa bật canh ở tab này';
+    st.classList.toggle('on', bossOn.on);
+}
+
+// Đang canh mà đổi lựa chọn: canh luôn theo lựa chọn mới
+function bossChanged() {
+    renderBoss();
     persist();
+    if (bossOn.on && !validateBoss()) {
+        sendToTab({ command: 'boss-on', config: cfg() }).then(refreshBossStatus).catch(() => {});
+    }
+}
+
+$('#boss-list').addEventListener('change', e => {
+    const chip = e.target.closest('.chip');
+    if (!chip) return;
+    const b = cfg().boss;
+    const id = chip.dataset.id;
+    b.picks = e.target.checked ? [...new Set([...b.picks, id])] : b.picks.filter(x => x !== id);
+    if (e.target.checked && id.startsWith('any_')) { // «Bất kỳ» đã gồm các con cùng chuyển
+        const same = BACH_VUONG.filter(x => `any_${CHUYEN.indexOf(x.chuyen) + 1}` === id).map(x => x.id);
+        b.picks = b.picks.filter(x => !same.includes(x));
+    }
+    bossChanged();
 });
+
+$('#boss-clear').onclick = () => {
+    cfg().boss.picks = [];
+    bossChanged();
+};
+
+$('#pane-boss').addEventListener('input', e => {
+    const k = e.target.dataset.b;
+    if (!k) return;
+    cfg().boss[k] = e.target.value;
+    bossChanged();
+});
+
+async function refreshBossStatus() {
+    try {
+        const tab = await activeTab();
+        const r = tab?.id ? await chrome.tabs.sendMessage(tab.id, { command: 'boss-status' }) : null;
+        bossOn = { on: !!r?.on, label: r?.label || '' };
+    } catch {
+        bossOn = { on: false, label: '' };
+    }
+    if (view === 'boss') renderBoss();
+    if (view === 'home' && profiles.length) renderHome();
+}
 
 
 // ==============================
@@ -513,6 +610,7 @@ function showMessage(text) {
 
 chrome.storage.onChanged.addListener((changes, area) => {
     if (area === 'local' && changes.runStatus) showStatus(changes.runStatus.newValue);
+    if (area === 'local' && changes.fishLog) renderFishLog(changes.fishLog.newValue || []);
 });
 
 
@@ -538,6 +636,7 @@ async function sendToTab(message) {
 
 function validate() {
     const c = cfg();
+    if (c.mode === 'boss') return validateBoss();
     if (c.mode === 'fishing' || c.mode === 'refine') return ''; // chạy tự động: không cần cấu hình gì
     if (!c.actions.length) return 'Chưa có thao tác nào.';
     const bad = c.actions.findIndex(a => a.type === 'mouse' && !a.x && !a.y);
@@ -546,20 +645,38 @@ function validate() {
 }
 
 async function start() {
+    if (view === 'boss') return bossOnOff(true);
     if (view !== 'home') cfg().mode = view; // chạy đúng tính năng đang mở (kể cả sau khi đổi cấu hình)
     const err = validate();
     showMessage(err);
     if (err) return;
     await persistNow();
     try {
-        await sendToTab({ command: 'start', config: cfg() });
+        // Bắt đầu câu cá bằng nút = lượt mới: tool xóa bảng cá cũ (bật bằng phím ~` thì ghi tiếp)
+        await sendToTab({ command: 'start', config: cfg(), freshLog: cfg().mode === 'fishing' });
         window.close();
     } catch {
         showMessage('Không chạy được trên trang này (trang chrome:// hoặc cửa hàng tiện ích).');
     }
 }
 
+// Bật / tắt canh boss ngầm ở tab đang mở (không đụng tới tính năng đang chạy)
+async function bossOnOff(on) {
+    const err = on ? validateBoss() : '';
+    showMessage(err);
+    if (err) return;
+    await persistNow();
+    try {
+        await sendToTab(on ? { command: 'boss-on', config: cfg() } : { command: 'boss-off' });
+        await refreshBossStatus();
+        if (on) window.close();
+    } catch {
+        showMessage('Không bật được trên trang này: mở tab game rồi thử lại.');
+    }
+}
+
 async function stop() {
+    if (view === 'boss') return bossOnOff(false);
     try { await sendToTab({ command: 'stop' }); } catch {}
     showStatus('stopped');
 }
@@ -578,10 +695,11 @@ async function startPick(target) {
 $('#start').onclick = start;
 $('#stop').onclick = stop;
 
-// Phím ` trong popup: chạy/dừng (bỏ qua khi đang gõ)
+// Phím ~` trong popup: chạy/dừng (bỏ qua khi đang gõ). Canh boss chỉ bật/tắt bằng nút.
 document.addEventListener('keydown', e => {
-    if (e.code !== 'Backquote' || e.repeat) return;
+    if (!(e.code === 'Backquote' || e.key === '`' || e.key === '~') || e.repeat) return;
     if (e.target.closest('input, select, textarea, dialog')) return;
+    if (view === 'boss') return;
     e.preventDefault();
     chrome.storage.local.get('runStatus', r => r.runStatus === 'running' ? stop() : start());
 });
@@ -605,7 +723,11 @@ chrome.storage.local.get(['config', 'profiles', 'activeProfileId', 'runStatus'],
         if (a.type === 'mouse' && !a.mode) a.mode = 'click';
     }));
 
+    // Cấu hình cũ: Thông báo boss từng là tính năng của phím ` → trả về câu cá
+    profiles.forEach(p => { if (p.config.mode === 'boss') p.config.mode = 'fishing'; });
+
     renderAll();
     showStatus(r.runStatus);
+    refreshBossStatus();
     chrome.storage.local.set({ profiles, activeProfileId });
 });

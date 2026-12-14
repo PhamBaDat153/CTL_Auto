@@ -48,6 +48,9 @@
         reelDuration: 8,        // giây kéo cá
         reelDelay: 300,         // ms chờ sau khi giật rồi mới bắt đầu kéo
         restWait: 2,            // giây nghỉ trước lần thả tiếp theo
+        // Câu cá tự động: giây chờ sau khi cá cắn câu (khung kéo lực căng hiện) rồi mới bắt đầu cuốn.
+        // Tên riêng: reelDelay ở trên là ms của chế độ thủ công cũ (mặc định 300), dùng chung tên thì thành 300 giây.
+        reelWait: 1,
         baits: 30               // số lần thả câu, 0 = vô hạn
     };
 
@@ -58,17 +61,46 @@
         cnWait: 60              // hết chân nguyên: ngồi điều tức bao nhiêu giây rồi luyện tiếp
     };
 
+    // Bách thú vương đầu đàn (beast_dau_dan_*) và map nó hiện. Máy chủ báo trước 30 giây:
+    // «Đầu đàn {chuyển} sắp hiện ở {map} sau 30 giây» (không có tên) rồi «{tên} đã ra ở {map}, gần …».
+    // Map lấy theo thông báo thật trong game; game đổi thì sửa ở đây.
+    const BACH_VUONG = [
+        { id: 'dd_huyen_thach', boss: 'Huyền Thạch Viên Vương', map: 'Mỏ Cũ', chuyen: 'Nhất chuyển' },
+        { id: 'dd_vu_anh', boss: 'Vụ Ảnh Ưng Vương', map: 'Vụ Lĩnh Hạ', chuyen: 'Nhất chuyển' },
+        { id: 'dd_thanh_khe', boss: 'Thanh Khê Lộc Vương', map: 'Khê Cốc', chuyen: 'Nhất chuyển' },
+        { id: 'dd_mac_thuy', boss: 'Mặc Thủy Thiềm Vương', map: 'Hắc Thủy Hồ', chuyen: 'Nhị chuyển' },
+        { id: 'dd_lang_nha', boss: 'Lang Nha Vương', map: 'Lang Cốc', chuyen: 'Nhị chuyển' },
+        { id: 'dd_han_suong', boss: 'Hàn Sương Ngao Vương', map: 'Bắc Lĩnh', chuyen: 'Nhị chuyển' },
+        { id: 'dd_xich_viem', boss: 'Xích Viêm Viên Vương', map: 'Xích Nham Cốc', chuyen: 'Tam chuyển' },
+        { id: 'dd_kim_tho', boss: 'Kim Thổ Trư Vương', map: 'Hoàng Thổ Lĩnh', chuyen: 'Tam chuyển' },
+        { id: 'dd_thuy_truc', boss: 'Thủy Trúc Lang Vương', map: 'Sương Trúc Lâm', chuyen: 'Tam chuyển' },
+        { id: 'dd_phong_loi', boss: 'Phong Lôi Lang Vương', map: 'Đèo Bắc Phong', chuyen: 'Tam chuyển' },
+        { id: 'dd_bach_ngoc', boss: 'Bạch Ngọc Sư Vương', map: 'Vương Đình', chuyen: 'Tứ chuyển' },
+        { id: 'dd_chung_viem', boss: 'Chưng Viêm Kỳ Lân', map: 'Cốc Noãn Chiểu', chuyen: 'Tứ chuyển' },
+        { id: 'dd_nguyet_anh', boss: 'Nguyệt Ảnh Hồ Vương', map: 'Hồ Nguyệt Nha', chuyen: 'Tứ chuyển' },
+        { id: 'dd_bang_tinh', boss: 'Băng Tinh Lộc Vương', map: 'Thảo nguyên tuyết', chuyen: 'Tứ chuyển' }
+    ];
+
+    // Mục «Bất kỳ đầu đàn {chuyển}»: id any_1 … any_4
+    const CHUYEN = ['Nhất chuyển', 'Nhị chuyển', 'Tam chuyển', 'Tứ chuyển'];
+    const anyChuyen = id => /^any_([1-4])$/.exec(id || '') ? CHUYEN[+id.slice(4) - 1] : '';
+
+    const DEFAULT_BOSS = {
+        picks: [],              // chọn nhiều: id trong BACH_VUONG và/hoặc any_1…any_4 (bất kỳ đầu đàn chuyển đó)
+        bosses: '',             // (tự nhập) tên boss khác cần chờ, cách nhau bằng dấu phẩy
+        map: ''                 // (tự nhập) map / trạm muốn đi cho các boss tự nhập (trống = đọc từ thông báo)
+    };
+
     const DEFAULT_CONFIG = {
-        mode: 'macro',          // 'macro' | 'fishing' | 'refine'
+        mode: 'macro',          // 'macro' | 'fishing' | 'refine' | 'boss'
         actions: [
             { type: 'key', key: 'F', mode: 'press', hold: 1, holdUnit: 's', delay: 500, delayUnit: 'ms' }
         ],
         loopMode: 'once',
         loopCount: 10,
-        jitter: 0,              // % dao động ngẫu nhiên thời gian chờ
-        stopAfter: 0,           // phút, 0 = không giới hạn
         fishing: { ...DEFAULT_FISHING },
-        refine: { ...DEFAULT_REFINE }
+        refine: { ...DEFAULT_REFINE },
+        boss: { ...DEFAULT_BOSS }
     };
 
     const UNIT_MS = { ms: 1, s: 1000, m: 60000 };
@@ -107,33 +139,64 @@
         }
         const refine = { ...DEFAULT_REFINE, ...(c.refine || {}) };
         if (refine.refineLoop !== 'count') refine.refineLoop = 'all';
+        const boss = { ...DEFAULT_BOSS, ...(c.boss || {}) };
+        // Cấu hình cũ chỉ chọn một mục (pick) → danh sách
+        if (!Array.isArray(c.boss?.picks)) boss.picks = c.boss?.pick && c.boss.pick !== 'custom' ? [c.boss.pick] : [];
+        delete boss.pick;
+        boss.picks = [...new Set(boss.picks)].filter(id => anyChuyen(id) || BACH_VUONG.some(b => b.id === id));
         return {
             ...DEFAULT_CONFIG,
             ...c,
             actions: Array.isArray(c.actions) ? c.actions : [],
             fishing,
-            refine
+            refine,
+            boss
         };
     }
 
     // Chuyển cấu hình thành kế hoạch chạy cho engine
     function buildPlan(raw) {
         const c = normalize(raw);
-        const base = {
-            jitter: Math.min(50, Math.max(0, +c.jitter || 0)),
-            stopAfterMs: toMs(c.stopAfter, 'm')
-        };
+        const base = { jitter: 0, stopAfterMs: 0 };
+
+        if (c.mode === 'boss') {
+            // Thông báo boss chạy ngầm, song song với tính năng khác (xem content.js: bossWatchStart).
+            // Mỗi luật là một cách nhận thông báo; chọn nhiều mục thì gộp nhiều luật.
+            const b = c.boss;
+            const rules = [], labels = [];
+            const anyCh = b.picks.map(anyChuyen).filter(Boolean);
+            for (const ch of anyCh) {
+                const targets = BACH_VUONG.filter(x => x.chuyen === ch);
+                rules.push({ chuyen: ch, targets, bosses: targets.map(x => x.boss), map: '' });
+                labels.push(`mọi ${ch}`);
+            }
+            // Từng con (bỏ con đã nằm trong «bất kỳ» cùng chuyển)
+            const ones = BACH_VUONG.filter(x => b.picks.includes(x.id) && !anyCh.includes(x.chuyen));
+            if (ones.length) {
+                rules.push({ chuyen: '', targets: ones, bosses: ones.map(x => x.boss), map: '' });
+                labels.push(...ones.map(x => x.boss));
+            }
+            const bosses = String(b.bosses || '').split(/[,;\n]/).map(s => s.trim()).filter(Boolean);
+            if (bosses.length) {
+                rules.push({ chuyen: '', targets: [], bosses, map: String(b.map || '').trim() });
+                labels.push(...bosses);
+            }
+            return {
+                ...base, label: 'Thông báo boss', boss: true, actions: [], rules,
+                watchLabel: labels.length > 3 ? `${labels.slice(0, 3).join(', ')} +${labels.length - 3}` : labels.join(', ')
+            };
+        }
 
         if (c.mode === 'refine') {
-            const r = c.refine;
+            // Bấm là chạy vô hạn, không cần cấu hình: luyện hết con chưa luyện rồi chờ cổ mới, tới khi dừng
             return {
                 ...base,
                 label: 'Luyện hóa cổ',
                 refine: true,
                 actions: [],
-                count: r.refineLoop === 'count' ? Math.max(1, +r.count || 1) : 0, // 0 = tất cả
-                maxTries: Math.max(1, +r.maxTries || 1),
-                cnWaitMs: toMs(Math.max(5, +r.cnWait || 0), 's')
+                count: 0, // 0 = vô hạn
+                maxTries: DEFAULT_REFINE.maxTries,
+                cnWaitMs: toMs(DEFAULT_REFINE.cnWait, 's')
             };
         }
 
@@ -155,7 +218,8 @@
                 auto: true,
                 actions: [],
                 baits: f.fishLoop === 'infinite' ? 0 : Math.max(1, +f.baits || 1), // 0 = vô hạn
-                restMs: toMs(f.restWait, 's')
+                restMs: toMs(f.restWait, 's'),
+                reelDelayMs: Math.min(5000, Math.max(0, toMs(f.reelWait ?? 1, 's')))
             };
         }
 
@@ -233,5 +297,5 @@
         .replace(/đ/g, 'd').replace(/Đ/g, 'D')
         .toLowerCase().replace(/\s+/g, ' ').trim();
 
-    globalThis.CTL = { DEFAULT_CONFIG, DEFAULT_FISHING, DEFAULT_REFINE, normalize, buildPlan, toMs, escapeHtml, foldText };
+    globalThis.CTL = { DEFAULT_CONFIG, DEFAULT_FISHING, DEFAULT_REFINE, DEFAULT_BOSS, BACH_VUONG, CHUYEN, anyChuyen, normalize, buildPlan, toMs, escapeHtml, foldText };
 })();

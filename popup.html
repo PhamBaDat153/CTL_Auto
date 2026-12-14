@@ -12,72 +12,171 @@
     <img src="logo.png" alt="" class="logo">
     <div class="title">
         <h1 id="view-title">Cổ Tiên Lộ Auto</h1>
-        <span class="sub" id="view-sub">` : chạy/dừng · Esc: dừng</span>
+        <span class="sub" id="view-sub"></span>
     </div>
     <span id="status" class="status ready">Sẵn sàng</span>
 </header>
 
-<!-- ========== MENU CHỌN TÍNH NĂNG ========== -->
+<!-- ========== MENU ========== -->
 <main id="view-home" class="home">
-    <div class="home-label">Chọn tính năng</div>
-
     <button class="feature" data-open="fishing">
         <span class="f-icon">🎣</span>
-        <span class="f-text">
-            <b>Câu cá tự động</b>
-            <span class="f-sub" id="home-fishing-sub">Tự thả, giật, kéo cá · không cần cấu hình</span>
-        </span>
+        <span class="f-text"><b>Câu cá tự động</b><span class="f-sub" id="home-fishing-sub"></span></span>
         <span class="f-go">›</span>
     </button>
 
     <button class="feature" data-open="refine">
         <span class="f-icon">🔥</span>
-        <span class="f-text">
-            <b>Luyện hóa cổ</b>
-            <span class="f-sub" id="home-refine-sub">Tự luyện lần lượt các con chưa luyện hóa</span>
-        </span>
+        <span class="f-text"><b>Luyện hóa cổ</b><span class="f-sub" id="home-refine-sub"></span></span>
+        <span class="f-go">›</span>
+    </button>
+
+    <button class="feature" data-open="boss">
+        <span class="f-icon">🔔</span>
+        <span class="f-text"><b>Thông báo boss</b><span class="f-sub" id="home-boss-sub"></span></span>
         <span class="f-go">›</span>
     </button>
 
     <button class="feature" data-open="macro">
         <span class="f-icon">⌨</span>
-        <span class="f-text">
-            <b>Chuỗi thao tác</b>
-            <span class="f-sub" id="home-macro-sub">Nhấn phím / click chuột theo hẹn giờ</span>
-        </span>
+        <span class="f-text"><b>Chuỗi thao tác</b><span class="f-sub" id="home-macro-sub"></span></span>
         <span class="f-go">›</span>
     </button>
 
     <button id="home-stop" class="stop wide-stop" hidden>■ Dừng tính năng đang chạy</button>
 
-    <p class="tiny home-foot">
-        Phím <b>`</b> trên trang game chạy/dừng tính năng mở gần nhất · <b>Esc</b> dừng.
+    <p class="keys">
+        Trên trang game: <kbd>~`</kbd> chạy / dừng tính năng mở gần nhất (câu cá, luyện hóa, chuỗi thao tác).
+        Canh boss chỉ bật / tắt bằng nút.
     </p>
 </main>
 
 <!-- ========== TỪNG TÍNH NĂNG ========== -->
 <div id="view-feature" class="view" hidden>
-    <section class="profile-bar" id="profile-bar">
-        <select id="profile-select" title="Cấu hình đang dùng"></select>
-        <button class="icon" id="rename-profile" title="Đổi tên">✎</button>
-        <button class="icon" id="new-profile" title="Tạo cấu hình mới">＋</button>
-        <button class="icon" id="dup-profile" title="Nhân bản cấu hình">⧉</button>
-        <button class="icon danger" id="delete-profile" title="Xóa cấu hình">🗑</button>
-    </section>
+    <main id="feature-main">
 
-    <main>
+        <!-- ---------- CÂU CÁ ---------- -->
+        <section id="pane-fishing" class="pane" hidden>
+            <div class="card">
+                <div class="card-title">Số lượt câu</div>
+                <div class="seg" id="fish-loop">
+                    <button data-v="count">Số lượt</button>
+                    <button data-v="infinite">Vô hạn</button>
+                </div>
+                <div class="fields">
+                    <label id="fish-count-wrap">Số lượt <input data-f="baits" type="number" min="1"></label>
+                    <label>Nghỉ giữa lượt (giây) <input data-f="restWait" type="number" min="0" step="0.5"></label>
+                    <label title="Cá hiếm / Cá Vương giật rất mạnh lúc vừa cắn câu: chờ chừng này rồi mới cuốn">Chờ rồi mới cuốn (giây) <input data-f="reelWait" type="number" min="0" max="5" step="0.5"></label>
+                </div>
+                <p class="hint" id="fish-loop-hint"></p>
+            </div>
+
+            <div class="card">
+                <div class="card-title">
+                    Cá câu được lượt này <span class="count" id="fish-total"></span>
+                    <button class="link" id="fish-clear">Xóa bảng</button>
+                </div>
+                <div class="fish-sum" id="fish-sum"></div>
+                <div class="fish-table-wrap">
+                    <table class="fish-table">
+                        <thead><tr><th>Giờ</th><th>Cá</th><th>Hạng</th><th>Dài</th></tr></thead>
+                        <tbody id="fish-rows"></tbody>
+                    </table>
+                </div>
+                <p class="hint" id="fish-empty">Chưa câu được con nào. Tool tự ghi mỗi khi kéo được cá lên.</p>
+                <p class="hint">Bấm <b>▶ Bắt đầu</b> là xóa bảng, ghi lượt mới. Bật / dừng bằng phím <kbd>~`</kbd> thì ghi tiếp.</p>
+            </div>
+
+            <details class="guide">
+                <summary>📖 Hướng dẫn sử dụng</summary>
+                <ol>
+                    <li>Mang hộp mồi, đứng sát mép nước tới khi hiện chữ <b>«F · Câu cá»</b>.</li>
+                    <li>Chọn số lượt (hoặc <b>Vô hạn</b>) rồi bấm <b>▶ Bắt đầu</b>.</li>
+                    <li>Tool tự thả câu, chờ phao chìm hẳn mới giật. Cá cắn câu thì <b>chờ 1 giây</b> (ô «Chờ rồi mới cuốn»)
+                        rồi mới kéo: giữ / nhả <b>R</b> theo lực căng, cá lao bên nào thì kéo <b>A / D</b> về bên kia.</li>
+                    <li>Thả hụt thì tool thả lại ngay. Muốn dừng: <b>■ Dừng</b> hoặc phím <kbd>~`</kbd>.</li>
+                </ol>
+                <p>Bảng <b>Cá câu được lượt này</b> ghi giờ, tên, hạng, độ dài (★ = kỷ lục mới), tối đa 300 con.
+                    Bấm <b>▶ Bắt đầu</b> là xóa bảng; dùng phím <kbd>~`</kbd> thì ghi tiếp.
+                    Chuyển sang tab khác vẫn câu được (sau khi cài / cập nhật tiện ích, tải lại trang game một lần).
+                    Ở Thiên Trì Điếu Hội: để bảng hội câu hiện, tool tự chờ đợt và câu Cá Vương.</p>
+            </details>
+        </section>
+
+        <!-- ---------- LUYỆN HÓA CỔ ---------- -->
+        <section id="pane-refine" class="pane" hidden>
+            <div class="card">
+                <div class="card-title">Bấm là chạy</div>
+                <p class="hint">Không cần cài gì: tool luyện liên tục tới khi bạn bấm <b>■ Dừng</b> hoặc phím <kbd>~`</kbd>.
+                    Hết con chưa luyện thì đứng chờ cổ mới.</p>
+            </div>
+
+            <details class="guide">
+                <summary>📖 Hướng dẫn sử dụng</summary>
+                <ol>
+                    <li>Mở <b>bảng Cổ</b> (phím <b>V</b>) và để cửa sổ game hiện trên màn hình.</li>
+                    <li>Bấm <b>▶ Bắt đầu</b> (hoặc phím <kbd>~`</kbd> trên trang game). Tool chạy vô hạn tới khi bạn dừng.</li>
+                    <li>Tool bấm <b>Luyện hóa</b> từng con chưa luyện và giữ kim trong vùng sáng bằng <b>R</b>.</li>
+                    <li>Cổ chưa chịu thì luyện lại (hỏng 5 lần liền thì để sau, 1 phút sau thử lại);
+                        bị thương thì luyện con khác rồi quay lại; hết chân nguyên thì ngồi điều tức (<b>X</b>) 60 giây rồi luyện tiếp.</li>
+                    <li>Hết con chưa luyện thì đứng chờ, có cổ mới là luyện tiếp.</li>
+                </ol>
+                <p>Không chuyển tab khi đang luyện: kim chỉ chạy khi trang game đang hiện.</p>
+            </details>
+        </section>
+
+        <!-- ---------- THÔNG BÁO BOSS ---------- -->
+        <section id="pane-boss" class="pane" hidden>
+            <p class="boss-status" id="boss-status"></p>
+
+            <div class="card">
+                <div class="card-title">
+                    Boss cần đón <span class="count" id="boss-count"></span>
+                    <button class="link" id="boss-clear">Bỏ chọn hết</button>
+                </div>
+                <div id="boss-list"></div>
+
+                <details class="custom" id="boss-custom">
+                    <summary>Boss khác (tự nhập)</summary>
+                    <div class="fields">
+                        <label>Tên boss, cách nhau bằng dấu phẩy
+                            <input data-b="bosses" placeholder="vd. Lôi Hoàng, Thạch Long" autocomplete="off">
+                        </label>
+                    </div>
+                </details>
+            </div>
+
+            <details class="guide">
+                <summary>📖 Hướng dẫn sử dụng</summary>
+                <ol>
+                    <li>Tick các boss muốn đón, chọn được nhiều con. <b>★ Bất kỳ</b> = mọi con của chuyển đó.</li>
+                    <li>Trong Cài đặt game, mục <b>«Thông báo thú đầu đàn»</b> để mức đủ thấp để thấy chuyển đã chọn.</li>
+                    <li>Bấm <b>▶ Bật canh ngầm</b>, rồi cứ chạy câu cá / luyện hóa / chuỗi thao tác như thường.</li>
+                    <li>Khi game báo boss đã chọn <b>sắp hiện sau 30 giây</b>, tool kêu chuông, dừng tính năng đang chạy,
+                        hiện thông báo trên trang và đưa tab game lên trước. Bạn tự đi tới boss.</li>
+                    <li>Báo xong vẫn canh tiếp. Mỗi map chỉ báo một lần trong 3 phút. Tắt bằng <b>■ Tắt canh</b>.</li>
+                </ol>
+                <p>Góc phải dưới trang game hiện «🔔 Canh boss» khi đang canh. Tải lại trang (cùng tab) vẫn canh;
+                    phím <kbd>~`</kbd> không tắt canh.</p>
+            </details>
+        </section>
+
         <!-- ---------- CHUỖI THAO TÁC ---------- -->
         <section id="pane-macro" class="pane" hidden>
+            <div class="profile-bar" id="profile-bar">
+                <select id="profile-select" title="Cấu hình đang dùng"></select>
+                <button class="icon" id="rename-profile" title="Đổi tên">✎</button>
+                <button class="icon" id="new-profile" title="Tạo cấu hình mới">＋</button>
+                <button class="icon" id="dup-profile" title="Nhân bản cấu hình">⧉</button>
+                <button class="icon danger" id="delete-profile" title="Xóa cấu hình">🗑</button>
+            </div>
+
             <div class="list-head">
                 <span id="action-count">0 thao tác</span>
                 <button class="link" id="toggle-all">Thu gọn tất cả</button>
             </div>
-
             <div id="actions"></div>
-
-            <div id="empty" class="empty" hidden>
-                Chưa có thao tác nào. Thêm phím, click chuột hoặc khoảng chờ bên dưới.
-            </div>
+            <div id="empty" class="empty" hidden>Chưa có thao tác nào.</div>
 
             <div class="add-row">
                 <button data-add="key">＋ Phím</button>
@@ -85,96 +184,28 @@
                 <button data-add="wait">＋ Chờ</button>
             </div>
 
-            <div class="group">
-                <div class="group-title">Lặp lại</div>
+            <div class="card">
+                <div class="card-title">Lặp lại</div>
                 <div class="seg" id="loop-mode">
                     <button data-v="once">1 lần</button>
                     <button data-v="count">Số lần</button>
                     <button data-v="infinite">Vô hạn</button>
                 </div>
-                <label class="inline" id="count-wrap">
-                    Số lần
-                    <input id="loop-count" type="number" min="1" value="10">
-                </label>
+                <div class="fields" id="count-wrap">
+                    <label>Số lần <input id="loop-count" type="number" min="1" value="10"></label>
+                </div>
             </div>
-        </section>
 
-        <!-- ---------- CÂU CÁ TỰ ĐỘNG ---------- -->
-        <section id="pane-fishing" class="pane" hidden>
-            <p class="note">
-                Đứng sát mép nước tới khi hiện chữ <b>«F · Câu cá»</b>, có hộp mồi giun, rồi bấm <b>Bắt đầu</b>.
-            </p>
-
-            <div class="group">
-                <div class="group-title">Tool tự làm</div>
-                <ol class="auto-steps">
-                    <li><b>Thả câu</b> bằng phím F.</li>
-                    <li><b>Giật</b> khi phao chìm hẳn, bỏ qua lúc cá mới mổ thử.</li>
-                    <li><b>Kéo cá</b>: giữ R để cuốn, nhả khi dây căng hoặc cá vùng; cá lao bên nào thì kéo A / D về bên kia.</li>
-                    <li><b>Lặp lại</b>; thả hụt thì thả lại ngay, không tự dừng (bấm Dừng / Esc để dừng).</li>
+            <details class="guide">
+                <summary>📖 Hướng dẫn sử dụng</summary>
+                <ol>
+                    <li>Chọn hoặc tạo cấu hình ở thanh trên cùng (✎ đổi tên, ＋ tạo mới, ⧉ nhân bản).</li>
+                    <li>Thêm <b>Phím</b>, <b>Chuột</b> hoặc <b>Chờ</b>. Thao tác chuột: bấm <b>⌖ Chọn trên trang</b> để lấy tọa độ.</li>
+                    <li>Sắp xếp bằng ↑ ↓, bấm vào tiêu đề thẻ để thu gọn.</li>
+                    <li>Chọn số lần lặp rồi bấm <b>▶ Bắt đầu</b>.</li>
                 </ol>
-            </div>
-
-            <div class="group">
-                <div class="group-title">Chạy bao nhiêu lượt</div>
-                <div class="seg" id="fish-loop">
-                    <button data-v="count">Số lượt</button>
-                    <button data-v="infinite">Vô hạn</button>
-                </div>
-                <div class="row">
-                    <label id="fish-count-wrap">Số lượt (lần thả câu) <input data-f="baits" type="number" min="1"></label>
-                    <label>Nghỉ giữa các lượt (giây) <input data-f="restWait" type="number" min="0" step="0.5"></label>
-                </div>
-                <p class="tiny loop-hint" id="fish-loop-hint"></p>
-            </div>
-
-            <p class="tiny">Giữ cửa sổ game hiển thị trên màn hình để tool phản ứng nhanh nhất.</p>
+            </details>
         </section>
-
-        <!-- ---------- LUYỆN HÓA CỔ ---------- -->
-        <section id="pane-refine" class="pane" hidden>
-            <p class="note">
-                Mở <b>bảng Cổ</b> (phím <b>V</b>), để cửa sổ game hiển thị, rồi bấm <b>Bắt đầu</b>.
-            </p>
-
-            <div class="group">
-                <div class="group-title">Tool tự làm</div>
-                <ol class="auto-steps">
-                    <li><b>Bấm Luyện hóa</b> trên từng con chưa luyện hóa trong bảng Cổ.</li>
-                    <li><b>Giữ kim trong vùng sáng</b>: giữ / nhả R theo quán tính của kim (thanh dọc hoặc mặt đồng hồ).</li>
-                    <li>Cổ chưa chịu thì <b>luyện lại</b>; bị thương thì luyện con khác rồi quay lại sau.</li>
-                    <li>Hết chân nguyên thì <b>ngồi điều tức</b> (X) một lúc rồi luyện tiếp.</li>
-                </ol>
-            </div>
-
-            <div class="group">
-                <div class="group-title">Luyện bao nhiêu con</div>
-                <div class="seg" id="refine-loop">
-                    <button data-v="all">Tất cả</button>
-                    <button data-v="count">Số con</button>
-                </div>
-                <div class="row">
-                    <label id="refine-count-wrap">Số con <input data-r="count" type="number" min="1"></label>
-                    <label>Hỏng liền bao nhiêu lần thì bỏ qua con đó <input data-r="maxTries" type="number" min="1"></label>
-                </div>
-                <div class="row">
-                    <label>Hết chân nguyên: ngồi điều tức (giây) <input data-r="cnWait" type="number" min="5" step="5"></label>
-                </div>
-                <p class="tiny loop-hint" id="refine-loop-hint"></p>
-            </div>
-        </section>
-
-        <details class="group advanced">
-            <summary>Tùy chọn chung</summary>
-            <div class="row">
-                <label>Dao động thời gian (±%)
-                    <input data-c="jitter" type="number" min="0" max="50">
-                </label>
-                <label>Tự dừng sau (phút, 0 = tắt)
-                    <input data-c="stopAfter" type="number" min="0" step="1">
-                </label>
-            </div>
-        </details>
     </main>
 
     <footer class="bottom">
@@ -183,6 +214,7 @@
             <button id="start" class="primary">▶ Bắt đầu</button>
             <button id="stop" class="stop">■ Dừng</button>
         </div>
+        <div class="key-hint" id="key-hint"></div>
         <div class="saved" id="saved">Tự động lưu</div>
     </footer>
 </div>

@@ -11,6 +11,17 @@ async function targetProfile() {
 }
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+    // Đưa cửa sổ + tab đang chạy tool lên trước (đón thú vương)
+    if (message.focusTab) {
+        const tab = sender.tab;
+        if (!tab) return sendResponse({ ok: false });
+        Promise.all([
+            chrome.windows.update(tab.windowId, { focused: true, drawAttention: true }).catch(() => {}),
+            chrome.tabs.update(tab.id, { active: true }).catch(() => {})
+        ]).then(() => sendResponse({ ok: true }));
+        return true;
+    }
+
     // Chụp phần đang hiển thị của tab (dùng khi vùng không phải canvas đọc được)
     if (message.capture) {
         const windowId = sender.tab?.windowId;

@@ -8,6 +8,7 @@
     window.__ctlAutoLoaded = true;
 
     const { buildPlan, toMs, foldText } = globalThis.CTL;
+    let runDone = Promise.resolve(); // xong lượt chạy hiện tại (kể cả dọn dẹp)
 
     let stopped = true;
     let picker, marker, hud, hudTimer;
@@ -643,9 +644,14 @@
 
     // Chữ mới hiện trên trang gần đây (để biết vì sao thả câu không ăn)
     const recentTexts = [];
+    // Hàm nghe mọi chữ mới hiện trên trang (thông báo boss)
+    const textHooks = new Set();
+
     function scanNotice(t) {
-        if (!t || t.length > 400) return;
+        if (!t || t.length > 600) return;
         t = t.normalize('NFC');
+        if (textHooks.size) textHooks.forEach(fn => fn(t));
+        if (t.length > 400) return;
         const short = t.trim().replace(/\s+/g, ' ');
         if (short.length >= 4 && short.length <= 160 && !/^[\d\s%:.,/·s-]+$/.test(short)) {
             recentTexts.push({ at: Date.now(), text: short });
@@ -791,7 +797,7 @@
             if (!root) {
                 goneAt ||= Date.now();
                 if (Date.now() - goneAt > 250) return;
-                await tick(16);
+                await tick(4);
                 continue;
             }
             goneAt = 0;
@@ -835,6 +841,9 @@
         return NaN;
     }
     const learnedSurge = {}; // kiểu kéo → mức vọt (tỉ lệ 0..1)
+    // Nhả một nhịp khi cá vừa lao sang bên: dài tối đa LUNGE_MAX_MS, chỉ khi căng từ LUNGE_MIN_CANG,
+    // và cách nhịp trước ít nhất LUNGE_GAP_MS cuốn dây
+    const LUNGE_MAX_MS = 350, LUNGE_MIN_CANG = 0.3, LUNGE_GAP_MS = 1000;
 
     // Gộp các kiểu kéo đang áp dụng: lấy ngưỡng thận trọng nhất
     function pullProfile(since, king) {
@@ -849,11 +858,19 @@
         };
     }
 
-    async function playTension({ since = Date.now(), king = false } = {}) {
+    async function playTension({ since = Date.now(), king = false, delayMs = 0 } = {}) {
         const reel = reelSwitch();
         const startedAt = performance.now();
+        // Vừa cắn câu: chưa cuốn ngay (cá hiếm / Cá Vương giật mạnh lúc đầu, cuốn liền là đứt dây).
+        // Trong lúc chờ vẫn đọc lực căng để học mức vọt và vẫn kéo A / D theo hướng cá.
+        const reelFrom = startedAt + delayMs;
         const samples = [];
         let dir = 0; // -1 = giữ A, 1 = giữ D
+        let lungeAt = -Infinity; // lúc cá vừa đổi hướng lao (phím A / D mới gửi, chưa kịp có tác dụng)
+        // Nhả vì chờ đầu trận / cá vừa lao (không phải vì lực căng nguy hiểm): hết lý do thì cuốn lại ngay,
+        // không đợi lực căng tụt xuống mức «cuốn lại» (cá hiếm / Cá Vương giữ dây căng, đợi thì không bao giờ cuốn).
+        let resumeNext = true;
+        let lastOnAt = startedAt;
         const dirKey = d => (d < 0 ? 'A' : 'D');
         let last = null, rate = 0;  // rate: lực căng tăng bao nhiêu (tỉ lệ 0..1) mỗi giây
         let probe = null;           // đo độ trễ: { at, peak, peakAt } kể từ lúc nhả
@@ -917,10 +934,16 @@
                 const predicted = cang + Math.max(0, rate) * tensionLag;
                 const limit = Math.min((tired ? prof.tired : prof.limit) + (cap - safeCap), cap + 0.04);
                 // Sắp vùng / đang vùng: nhả hẳn. Còn lại nhả khi lực căng dự đoán chạm ngưỡng.
-                const danger = vung >= 1 || cang >= cap || predicted >= limit;
+                const holding = now < reelFrom;
+                // Cá vừa lao sang bên: phím kéo ngược chỉ có tác dụng sau một vòng mạng, trong lúc đó vừa cuốn
+                // vừa bị cá kéo thì lực căng vọt rất nhanh (cá hiếm / kéo nhanh gấp đôi là đứt). Nhả một nhịp.
+                const lunging = now - lungeAt < Math.min(tensionLag * 1000 + 60, LUNGE_MAX_MS);
+                const danger = holding || lunging || vung >= 1 || cang >= cap || predicted >= limit;
                 const wasOn = reel.on;
                 if (danger) reel.set(false);
-                else if (reel.on || (cang <= resume && rate <= 0.05)) reel.set(true); // đang cuốn: set lại để nhắc định kỳ
+                // Đang cuốn: set lại để nhắc định kỳ. Nhả quá 1,5 giây mà không nguy hiểm thì cũng cuốn lại (chống kẹt).
+                else if (reel.on || resumeNext || (cang <= resume && rate <= 0.05) || now - lastOnAt > 1500) reel.set(true);
+                if (reel.on) { lastOnAt = now; resumeNext = false; }
                 if (wasOn && !reel.on) probe = { at: now, peak: cang, peakAt: now };
                 if (reel.on) probe = null;
 
@@ -928,7 +951,16 @@
                 const want = ca > 0 ? -1 : ca < 0 ? 1 : 0;
                 if (want !== dir) {
                     if (dir) releaseKey(dirKey(dir));
-                    if (want) downKey(dirKey(want));
+                    if (want) {
+                        downKey(dirKey(want));
+                        // Chỉ nhả khi đang cuốn và dây đã khá căng; nhả xong phải cuốn lại ít nhất 1 giây
+                        // mới nhả tiếp (cá đổi hướng liên tục thì không được nhả mãi, sẽ không bao giờ cuốn)
+                        if (reel.on && cang >= LUNGE_MIN_CANG && now - lungeAt > LUNGE_MAX_MS + LUNGE_GAP_MS) {
+                            if (reel.on) resumeNext = true;
+                            lungeAt = now;
+                            reel.set(false); // nhả ngay trong vòng này, không đợi vòng sau
+                        }
+                    }
                     dir = want;
                 }
 
@@ -938,10 +970,12 @@
                     if (samples.length > 600) samples.shift();
                 }
 
-                const why = vung === 2 ? 'CÁ VÙNG, nhả' : vung === 1 ? 'sắp vùng, nhả' : reel.on ? 'cuốn' : 'nhả';
+                const why = holding ? `chờ ${((reelFrom - now) / 1000).toFixed(1)}s rồi cuốn`
+                    : lunging ? 'cá vừa lao, nhả một nhịp'
+                    : vung === 2 ? 'CÁ VÙNG, nhả' : vung === 1 ? 'sắp vùng, nhả' : reel.on ? 'cuốn' : 'nhả';
                 hudInfo(`${prof.label ? `[${prof.label}] ` : ''}căng ${Math.round(cang * 100)}% (trần ${Math.round(cap * 100)}%${urgency > 0 ? ' · gấp' : ''})${rate > 0.05 ? ` ↑${Math.round(rate * 100)}%/s → ${Math.round(predicted * 100)}%` : ''}` +
                     ` · ${why}${dir ? ` · kéo ${dir < 0 ? 'trái (A)' : 'phải (D)'}` : ''} · bờ ${Math.round(tienDo * 100)}%${Number.isFinite(left) ? ` · còn ${left}s` : ''}`);
-                await tick(20);
+                await tick(4); // kiểm tra dày hơn (giao diện đổi thì thức ngay, không chờ hết 4 ms)
             }
         } finally {
             reel.off();
@@ -1050,6 +1084,33 @@
         await waitFor(() => !qs(SEL.bite), 1500);
     }
 
+    // ----- Bảng cá câu được (chrome.storage.local.fishLog, popup hiện) -----
+    const FISH_LOG = 'fishLog', FISH_MAX = 300;
+    // Bảng «khoe cá» của game: data-cau-ca-co = hạng, <b> = tên cá, «N cm», nhãn kỷ lục
+    function readCaught() {
+        const el = qs(SEL.caught);
+        if (!el) return null;
+        const m = /([\d.,]+)\s*cm/i.exec(el.textContent || '');
+        return {
+            ten: el.querySelector('b')?.textContent.trim() || 'Cá',
+            co: el.dataset.cauCaCo || 'nho',
+            dai: m ? parseFloat(m[1].replace(',', '.')) : null,
+            kyLuc: !!el.querySelector('[data-cau-ca="ky-luc"]')
+        };
+    }
+    // Không bao giờ làm hỏng vòng câu (vd. tiện ích vừa cập nhật mà chưa tải lại trang: chrome.* báo lỗi)
+    function logFish(entry) {
+        try {
+            chrome.storage.local.get(FISH_LOG, r => {
+                try {
+                    const list = Array.isArray(r?.[FISH_LOG]) ? r[FISH_LOG] : [];
+                    list.unshift({ ...entry, at: Date.now() });
+                    chrome.storage.local.set({ [FISH_LOG]: list.slice(0, FISH_MAX) });
+                } catch { /* bỏ qua */ }
+            });
+        } catch { /* bỏ qua */ }
+    }
+
     // Kéo cá hỏng: báo lý do và ghi diễn biến lực căng ra Console (F12, lọc "CTL Auto") để chỉnh ngưỡng
     function reportLoss(kind, miniAt, info) {
         const LOSS = ['dut_day', 'dut', 'thoat', 'vuong_dut', 'vuong_hut'];
@@ -1067,14 +1128,26 @@
     }
 
     // Theo dõi thay đổi giao diện (thông báo + đánh thức tick) trong lúc chạy fn
+    // Nhiều nơi cùng cần nghe trang (tính năng đang chạy + canh boss ngầm): đếm người dùng
+    let domUsers = 0;
+    function domWatchOn() {
+        if (domUsers++ === 0) {
+            domWatch.observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true });
+        }
+    }
+    function domWatchOff() {
+        if (domUsers === 0 || --domUsers > 0) return;
+        domWatch.disconnect();
+        changeWaiters.forEach(fn => fn());
+    }
+
     async function withDomWatch(fn) {
         lastNotice = null;
-        domWatch.observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true });
+        domWatchOn();
         try {
             return await fn();
         } finally {
-            domWatch.disconnect();
-            changeWaiters.forEach(fn => fn());
+            domWatchOff();
         }
     }
 
@@ -1109,13 +1182,17 @@
                 step(king ? 'Kéo CÁ VƯƠNG' : st === 'tension' ? 'Kéo cá (lực căng)' : 'Kéo cá (giữ trong vùng)');
                 const miniAt = Date.now();
                 const since = Math.min(miniAt, lastHookAt || miniAt) - 500;
-                const info = st === 'tension' ? await playTension({ since, king }) : await playBar();
+                const info = st === 'tension' ? await playTension({ since, king, delayMs: plan.reelDelayMs }) : await playBar();
                 // Cá thường có bảng «khoe»; Cá Vương chỉ báo chữ «Kéo được Cá Vương lên mặt nước»
                 if (await waitFor(() => qs(SEL.caught) || noticeSince(miniAt, 'vuong_ok'), 1500)) {
                     if (noticeSince(miniAt, 'vuong_ok')) {
                         kings++;
+                        logFish({ ten: 'Cá Vương (chờ cuối đợt)', co: 'vuong', dai: null, kyLuc: false });
                         toast('Kéo được Cá Vương! Chờ cuối đợt xem ai giữ được', 'running', 4000);
-                    } else caught++;
+                    } else {
+                        caught++;
+                        logFish(readCaught() || { ten: 'Cá', co: 'nho', dai: null, kyLuc: false });
+                    }
                 } else if (!stopped) {
                     lost++;
                     reportLoss(st, miniAt, info);
@@ -1251,6 +1328,9 @@
     };
     const LH_RESULTS = ['lh_xong', 'lh_hong', 'lh_chay', 'lh_cn', 'lh_thuong'];
 
+    const REFINE_IDLE_MS = 5000;   // hết cổ chưa luyện: mỗi lần chờ cổ mới tối đa chừng này rồi xem lại
+    const REFINE_RETRY_MS = 60000; // con khó bị bỏ qua: sau chừng này thì thử lại
+
     async function runAutoRefine(plan) {
         return withDomWatch(() => autoRefineLoop(plan));
     }
@@ -1262,6 +1342,7 @@
         const skip = new Set();      // con hỏng quá nhiều lần: bỏ qua lượt này
         const restUntil = new Map(); // uid → lúc hết bị thương
         let lastUid = null;
+        let skippedAt = 0;           // lúc bỏ qua con khó gần nhất
         const step = note => hudStep({ note: `${note} · xong ${done} con` });
         const resultSince = t => (lastNotice && lastNotice.at >= t && LH_RESULTS.includes(lastNotice.kind) ? lastNotice : null);
 
@@ -1300,6 +1381,7 @@
                     tries.set(uid, n);
                     if (uid && n >= plan.maxTries) {
                         skip.add(uid);
+                        skippedAt = Date.now();
                         toast(`Luyện hỏng ${n} lần liền, tạm bỏ qua con này`, 'stopped', 3000);
                     }
                 }
@@ -1335,7 +1417,17 @@
                     await wait(Math.min(1000, soonest - Date.now()));
                     continue;
                 }
-                break; // hết cổ chưa luyện hóa
+                if (total !== Infinity) break; // hết cổ chưa luyện hóa
+                // Chạy vô hạn: con khó (hỏng nhiều lần) thì một lúc sau thử lại; không còn con nào thì chờ cổ mới
+                if (skip.size && Date.now() - skippedAt > REFINE_RETRY_MS) {
+                    skip.clear();
+                    tries.clear();
+                    continue;
+                }
+                step(skip.size ? `Còn ${skip.size} con khó, thử lại sau` : 'Hết cổ chưa luyện hóa, chờ cổ mới');
+                hudInfo('');
+                await waitFor(() => pick() || qs(SEL_LH.bar) || qs(SEL_LH.dial), REFINE_IDLE_MS);
+                continue;
             }
             panelTries = 0;
 
@@ -1353,7 +1445,7 @@
                 // Bấm mà game không phản hồi (đang làm việc khác…): tính là một lần hỏng để không kẹt mãi một con
                 const n = (tries.get(lastUid) || 0) + 1;
                 tries.set(lastUid, n);
-                if (n >= plan.maxTries) skip.add(lastUid);
+                if (n >= plan.maxTries) { skip.add(lastUid); skippedAt = Date.now(); }
             }
         }
 
@@ -1376,6 +1468,150 @@
         }
         if (!stopped) await pressKey('X');
     }
+
+
+    // ==============================
+    // THÔNG BÁO BOSS
+    // ==============================
+    // Canh ngầm thông báo boss đã chọn «sắp hiện / đã ra» → dừng tính năng đang chạy, kêu chuông,
+    // hiện thông báo và đưa tab game lên trước. Không tự di chuyển: người chơi tự đi tới boss.
+    const BOSS_SOON = /\bsap (ra|hien|xuat hien|troi)|\bda ra\b|xuat hien|vua hien/;
+    // Boss đã chết / bị thu phục / bỏ đi: không đi nữa
+    const BOSS_GONE = /\bbi ha\b|thu phuc|bo di|da bi\b/;
+
+    // Gộp các luật đã chọn: luật nào khớp trước thì lấy
+    function bossMatcher(plan) {
+        const list = plan.rules.map(ruleMatcher);
+        return t => {
+            for (const m of list) {
+                const hit = m(t);
+                if (hit) return hit;
+            }
+            return null;
+        };
+    }
+
+    // Một luật: dòng chữ mới có phải boss đang chờ sắp ra / vừa ra không? → { text, folded, map } | null
+    function ruleMatcher(plan) {
+        const fold = s => foldText(s);
+        const reMap = m => new RegExp(`\\bo ${fold(m).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`);
+        const targets = (plan.targets || []).map(x => ({ ...x, name: fold(x.boss), re: reMap(x.map) }));
+        const names = plan.bosses.map(fold).filter(Boolean);
+        const chuyen = fold(plan.chuyen);
+        return t => {
+            const f = fold(t);
+            if (f.length > 300 || !BOSS_SOON.test(f) || BOSS_GONE.test(f)) return null;
+            // Map trong câu: «… hiện ở {map} sau 30 giây», «… đã ra ở {map}, gần …», «… vừa hiện ở {map} (Nhị chuyển)»
+            const where = /(?:hien|ra) o (.+?)(?= sau \d| \(|,|\.|$)/.exec(f)?.[1]?.trim() || '';
+            // «Đầu đàn …»; có khi chữ «Đ» nằm riêng một chỗ nên trang chỉ còn «ầu đàn …»
+            const dauDan = /(^|[^a-z])d?au dan\b/.test(f);
+            const hit = map => ({ text: t.trim().replace(/\s+/g, ' '), folded: f, map });
+            if (chuyen) { // bất kỳ đầu đàn chuyển này
+                const named = targets.find(x => f.includes(x.name));
+                const atMap = targets.find(x => x.re.test(f));
+                if (named) return hit(where || named.map);
+                if (dauDan && (f.includes(chuyen) || atMap)) return hit(where || atMap?.map || '');
+                return null;
+            }
+            if (targets.length) { // một con: canh theo map của nó
+                const x = targets.find(x => x.re.test(f) && (dauDan || f.includes(x.name)));
+                return x ? hit(x.map) : null;
+            }
+            return names.some(n => f.includes(n)) ? hit(plan.map) : null; // tự nhập tên
+        };
+    }
+
+    // ---- Canh ngầm: chạy song song với câu cá / luyện hóa / chuỗi thao tác ----
+    const BOSS_KEY = 'ctlAutoBossWatch';   // sessionStorage: tải lại trang (cùng tab) vẫn canh tiếp
+    const BOSS_REPEAT = 3 * 60000;         // cùng một map: báo một lần trong 3 phút («sắp hiện» rồi «đã ra»)
+    let bossWatch = null;                  // { plan, hook, seen }
+
+    function bossWatchStart(rawConfig, { quiet = false } = {}) {
+        const plan = buildPlan({ ...rawConfig, mode: 'boss' });
+        if (!plan.rules.length) {
+            toast('Chưa chọn boss cần chờ', 'stopped');
+            return;
+        }
+        bossWatchStop(true);
+        const match = bossMatcher(plan);
+        const w = { plan, seen: new Map() }; // map → lúc đã báo
+        w.hook = t => {
+            if (bossWatch !== w) return;
+            const hit = match(t);
+            if (!hit) return;
+            const key = foldText(hit.map) || hit.folded;
+            if (Date.now() - (w.seen.get(key) || 0) < BOSS_REPEAT) return;
+            w.seen.set(key, Date.now());
+            bossAlert(hit).catch(() => {});
+        };
+        bossWatch = w;
+        textHooks.add(w.hook);
+        domWatchOn();
+        try { sessionStorage.setItem(BOSS_KEY, JSON.stringify({ boss: rawConfig.boss })); } catch { /* bỏ qua */ }
+        showBossBadge(plan.watchLabel);
+        if (!quiet) toast(`Đang canh ngầm: ${plan.watchLabel}`, 'running', 3000);
+    }
+
+    function bossWatchStop(silent = false) {
+        if (!bossWatch) return;
+        textHooks.delete(bossWatch.hook);
+        domWatchOff();
+        bossWatch = null;
+        try { sessionStorage.removeItem(BOSS_KEY); } catch { /* bỏ qua */ }
+        document.getElementById('ctl-auto-boss')?.remove();
+        if (!silent) toast('Đã tắt canh boss', 'stopped');
+    }
+
+    // Boss sắp ra: dừng tính năng đang chạy (để không giành phím với bạn), kêu chuông, đưa tab game lên
+    async function bossAlert(hit) {
+        if (!stopped) {
+            stop('Boss sắp ra: đã dừng ' + (hudState.plan?.label || 'tính năng đang chạy'));
+            await runDone;
+        }
+        beep();
+        toast(`🔔 ${hit.text}`, 'running', 30000);
+        console.info('[CTL Auto] Thông báo boss:', hit.text);
+        await focusGameTab();
+    }
+
+    function showBossBadge(label) {
+        let el = document.getElementById('ctl-auto-boss');
+        if (!el) {
+            el = document.createElement('div');
+            el.id = 'ctl-auto-boss';
+            Object.assign(el.style, {
+                position: 'fixed', right: '12px', bottom: '12px', zIndex: 2147483646,
+                padding: '4px 10px', borderRadius: '999px', pointerEvents: 'none',
+                background: 'rgba(14,18,14,.78)', color: '#e9d79a', border: '1px solid #8a7433',
+                font: '600 11px system-ui, Arial, sans-serif', opacity: '.85'
+            });
+            document.documentElement.append(el);
+        }
+        el.textContent = `🔔 Canh boss: ${label}`;
+    }
+
+    function beep() {
+        try {
+            const ctx = new AudioContext();
+            [0, 0.25, 0.5].forEach(at => {
+                const o = ctx.createOscillator(), g = ctx.createGain();
+                o.frequency.value = 880;
+                g.gain.value = 0.15;
+                o.connect(g).connect(ctx.destination);
+                o.start(ctx.currentTime + at);
+                o.stop(ctx.currentTime + at + 0.15);
+            });
+            setTimeout(() => ctx.close(), 1500);
+        } catch { /* trình duyệt chặn âm thanh khi chưa bấm vào trang */ }
+    }
+
+    async function focusGameTab() {
+        try { await chrome.runtime.sendMessage({ focusTab: true }); } catch { /* extension vừa cập nhật */ }
+        window.focus();
+        // Game chỉ đi / vẽ khi tab hiện: chờ tab hiện lên
+        await waitFor(() => document.visibilityState === 'visible', 3000);
+    }
+
 
 
     // ==============================
@@ -1441,9 +1677,19 @@
         heldMouse.clear();
     }
 
-    async function run(rawConfig) {
+    function run(rawConfig) {
+        const p = runInner(rawConfig);
+        runDone = p.catch(() => {});
+        return p;
+    }
+
+    async function runInner(rawConfig) {
         if (!stopped) return;
         const plan = buildPlan(rawConfig);
+        if (plan.boss) { // Thông báo boss: bật canh ngầm, không chiếm chỗ tính năng khác
+            bossWatchStart(rawConfig);
+            return;
+        }
         if (!plan.auto && !plan.refine && !plan.actions.length) {
             toast('Chưa có thao tác nào', 'stopped');
             return;
@@ -1549,7 +1795,7 @@
         const time = `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
         const loop = testing ? 'khớp thì viền xanh' : hudState.total === Infinity ? `lượt ${hudState.loop}` : `lượt ${hudState.loop}/${hudState.total}`;
         const step = (hudState.step ? ` · ${hudState.step}` : '') + (hudState.info ? ` (${hudState.info})` : '');
-        hud.textContent = `● ${hudState.plan.label} · ${loop}${step} · ${time} · Esc để dừng`;
+        hud.textContent = `● ${hudState.plan.label} · ${loop}${step} · ${time} · ~\` để dừng`;
     }
 
     function hideHud() {
@@ -1752,13 +1998,18 @@
         });
     }
 
+    // Phím ~` : chạy / dừng tính năng mở gần nhất (câu cá, luyện hóa, chuỗi thao tác).
+    // Canh boss chạy ngầm riêng, chỉ bật / tắt bằng nút trong popup, phím ~` không đụng tới.
     async function toggle(config) {
         if (!stopped) return stop();
         const c = config || await getActiveConfig();
-        if (c) {
-            toast('Đang chạy', 'running');
-            run(c);
+        if (!c) return;
+        if (c.mode === 'boss') {
+            toast('Phím ~` không bật canh boss: mở popup, vào câu cá / luyện hóa / chuỗi thao tác trước', 'stopped', 3500);
+            return;
         }
+        toast('Đang chạy', 'running');
+        run(c);
     }
 
 
@@ -1771,10 +2022,10 @@
     document.addEventListener('keydown', e => {
         if (!e.isTrusted) return; // bỏ qua phím do chính tool gửi
 
-        if (e.key === 'Escape' && (!stopped || picker)) {
+        // Esc chỉ hủy chọn tọa độ / vùng; dừng tính năng thì dùng phím ~` hoặc nút Dừng
+        if (e.key === 'Escape' && picker) {
             e.preventDefault();
-            stop();
-            picker?.remove();
+            picker.remove();
             picker = null;
             return;
         }
@@ -1786,7 +2037,8 @@
             return;
         }
 
-        if (e.code === 'Backquote' && !e.repeat && !isTyping(e.target)) {
+        // Phím ~` : nhận theo phím vật lý hoặc theo ký tự (bố cục bàn phím / công cụ gõ khác nhau)
+        if ((e.code === 'Backquote' || e.key === '`' || e.key === '~') && !e.repeat && !isTyping(e.target)) {
             e.preventDefault();
             toggle();
         }
@@ -1797,10 +2049,19 @@
     // MESSAGES
     // ==============================
 
-    chrome.runtime.onMessage.addListener(m => {
+    chrome.runtime.onMessage.addListener((m, sender, reply) => {
         switch (m.command) {
+            case 'boss-on': bossWatchStart(m.config); reply?.({ on: !!bossWatch }); break;
+            case 'boss-off': bossWatchStop(); reply?.({ on: false }); break;
+            case 'boss-status': reply?.({ on: !!bossWatch, label: bossWatch?.plan.watchLabel || '' }); break;
             case 'picked-saved': toast('Đã lưu tọa độ', 'running'); break;
-            case 'start': if (stopped) { toast('Đang chạy', 'running'); run(m.config); } break;
+            case 'start':
+                if (!stopped) break;
+                // Nút ▶ Bắt đầu trong popup = lượt câu mới: xóa bảng cá cũ (phím ~` thì ghi tiếp, không xóa)
+                if (m.freshLog) { try { chrome.storage.local.set({ [FISH_LOG]: [] }); } catch { /* bỏ qua */ } }
+                toast('Đang chạy', 'running');
+                run(m.config);
+                break;
             case 'stop': stop(); break;
             case 'toggle': toggle(m.config); break;
             case 'pick': pick(); break;
@@ -1810,4 +2071,10 @@
             case 'test-watch': testWatch(m.target); break;
         }
     });
+
+    // Tab này đang canh boss trước khi tải lại trang: canh tiếp
+    try {
+        const saved = JSON.parse(sessionStorage.getItem(BOSS_KEY) || 'null');
+        if (saved?.boss) bossWatchStart(saved, { quiet: true });
+    } catch { /* bỏ qua */ }
 })();
